@@ -44,7 +44,7 @@
 
 ![Macintosh 缩略图](macintosh/thumbnail.png)
 
-### 这是什么
+### Win11动态壁纸
 
 macOS 15 Sequoia 起系统里自带一张叫「Macintosh」的动态壁纸（macOS 26 Tahoe 起保留）：它不是视频，而是把一张 512×342 的 1-bit 位图（Macintosh 电脑的原始屏幕分辨率）实时画成一块块带阴影的小方砖，再用倾斜 45° 的正交相机缓慢推拉摇移，配色跟随系统强调色与深浅外观。
 
