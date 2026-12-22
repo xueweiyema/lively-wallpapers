@@ -1,0 +1,22 @@
+{
+  "AppVersion": "2.0.0.0",
+  "Title": "Pixel Flow 像素流",
+  "Thumbnail": "thumbnail.png",
+  "Preview": "preview.gif",
+  "Desc": "矢量像素格动态壁纸：极光带在方形像素格上缓慢流过，任意分辨率与高 DPI 下都保持锐利。",
+  "Author": "xueweiyema",
+  "License": "MIT",
+  "Contact": "https://github.com/xueweiyema",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--pause-event true",
+  "IsAbsolutePath": false,
+  "Id": null,
+  "Tags": [
+    "pixel",
+    "vector",
+    "minimal",
+    "aurora"
+  ],
+  "Version": 1
+}

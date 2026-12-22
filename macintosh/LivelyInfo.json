@@ -1,0 +1,23 @@
+{
+  "AppVersion": "2.0.0.0",
+  "Title": "Macintosh 经典像素",
+  "Thumbnail": "thumbnail.png",
+  "Preview": "preview.gif",
+  "Desc": "仿 macOS「Macintosh」动态壁纸：512×342 的 1-bit 位图在倾斜的立体像素块上巡游，开机笑脸、MacPaint 手写 hello、MacWrite、控制面板、计算器与关机对话框轮番登场。",
+  "Author": "xueweiyema",
+  "License": "MIT",
+  "Contact": "https://github.com/xueweiyema",
+  "Type": 1,
+  "FileName": "index.html",
+  "Arguments": "--pause-event true",
+  "IsAbsolutePath": false,
+  "Id": null,
+  "Tags": [
+    "retro",
+    "macintosh",
+    "pixel",
+    "1bit",
+    "monochrome"
+  ],
+  "Version": 1
+}

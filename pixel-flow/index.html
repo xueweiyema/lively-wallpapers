@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pixel Flow · 像素流</title>
+<style>
+  html, body {
+    margin: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #03050c;
+  }
+  #stage {
+    position: fixed; inset: 0;
+    width: 100%; height: 100%;
+    display: block;
+  }
+  #panel {
+    position: fixed; left: 18px; top: 18px; width: 256px;
+    padding: 14px 16px 12px;
+    border-radius: 14px;
+    background: rgba(9, 13, 21, .72);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    border: 1px solid rgba(255, 255, 255, .09);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .35);
+    color: #e9eef5;
+    font: 12px/1.5 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none;
+  }
+  #panel[hidden] { display: none; }
+  .p-head { display: flex; align-items: center; gap: 8px; }
+  .p-dot {
+    width: 8px; height: 8px; border-radius: 2px;
+    background: #2fd6b0;
+    box-shadow: 0 0 10px rgba(47, 214, 176, .8);
+  }
+  .p-title { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+  .p-sub { margin: 4px 0 10px; font-size: 11px; color: rgba(233, 238, 245, .5); line-height: 1.55; }
+  .ctrl { margin: 8px 0 10px; }
+  .ctrl-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  .k { color: rgba(233, 238, 245, .86); }
+  .v { color: #2fd6b0; font-variant-numeric: tabular-nums; font-size: 11px; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 4px; margin: 4px 0;
+    border-radius: 2px; outline: none;
+    background: rgba(255, 255, 255, .14);
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 12px; height: 12px; border-radius: 50%;
+    background: #2fd6b0; border: 2px solid #0b111a;
+    box-shadow: 0 0 0 1px rgba(47, 214, 176, .45);
+    cursor: pointer;
+  }
+  select {
+    width: 100%; height: 28px; padding: 0 8px;
+    border-radius: 8px; border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .06); color: #e9eef5;
+    font: inherit; outline: none;
+  }
+  select option { background: #0d121b; color: #e9eef5; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 7px 0; cursor: pointer; }
+  .chk input { width: 14px; height: 14px; margin: 0; accent-color: #2fd6b0; cursor: pointer; }
+  .p-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .08); font-size: 11px; color: rgba(233, 238, 245, .42); }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-hidden="true"></canvas>
+<div id="panel" hidden></div>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  Pixel Flow · 像素流
+   *  矢量像素格动态壁纸（Canvas 2D，每帧按设备像素实时光栅化矢量图元）
+   *  兼容 Lively Wallpaper：livelyPropertyListener / livelyWallpaperPlaybackChanged
+   * ------------------------------------------------------------------ */
+
+  var PALETTES = [
+    { name: '极光', bg: '#03050c', stops: [[0.00, '#03050c'], [0.22, '#07142e'], [0.42, '#0a3654'], [0.60, '#0c7a7e'], [0.76, '#2fc9a5'], [0.90, '#b9ffe0'], [1.00, '#f4ffd9']] },
+    { name: '暮色', bg: '#070510', stops: [[0.00, '#070510'], [0.22, '#1a0d2e'], [0.42, '#47174d'], [0.60, '#9c2a5e'], [0.76, '#e8503f'], [0.90, '#ffa53d'], [1.00, '#ffe7a8']] },
+    { name: '樱',   bg: '#0d0710', stops: [[0.00, '#0d0710'], [0.24, '#241026'], [0.44, '#542043'], [0.62, '#a03e69'], [0.78, '#f27a9b'], [0.91, '#ffc2cf'], [1.00, '#fff0f3']] },
+    { name: '星云', bg: '#05040f', stops: [[0.00, '#05040f'], [0.22, '#130b33'], [0.42, '#2e1a6e'], [0.60, '#5b36c4'], [0.76, '#9a6bff'], [0.90, '#d9b8ff'], [1.00, '#f6ecff']] },
+    { name: '墨玉', bg: '#05070a', stops: [[0.00, '#05070a'], [0.24, '#111821'], [0.46, '#26394a'], [0.64, '#49667f'], [0.80, '#8fb0c9'], [0.93, '#d7e7f4'], [1.00, '#ffffff']] }
+  ];
+
+  var state = {
+    gridCount: 64,      // 长边格数
+    cellGap: 18,        // 格子间距（占格距的百分比）
+    cornerRound: 20,    // 圆角（0~50，50 为完全圆角）
+    speed: 100,         // 流动速度（%）
+    brightness: 100,    // 亮度（%）
+    palette: 0,         // 配色索引
+    dither: false,      // 像素抖动
+    vignette: true      // 暗角
+  };
+
+  var LIMITS = {
+    gridCount: [8, 160],
+    cellGap: [0, 50],
+    cornerRound: [0, 50],
+    speed: [0, 300],
+    brightness: [40, 160],
+    palette: [0, PALETTES.length - 1]
+  };
+  var BOOL_KEYS = ['dither', 'vignette'];
+
+  /* ----------------------------- 颜色 ----------------------------- */
+
+  function hexToRgb(h) {
+    return [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  }
+  function toLin(c) {
+    c /= 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+  function toSrgb(v) {
+    v = Math.max(0, Math.min(1, v));
+    var s = v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+    return Math.round(Math.max(0, Math.min(1, s)) * 255);
+  }
+
+  // 在“线性光”空间里插值，渐变中段更通透，不会发灰
+  var rampLin = PALETTES.map(function (p) {
+    var stops = p.stops.map(function (s) { return { pos: s[0], lin: hexToRgb(s[1]).map(toLin) }; });
+    var out = new Float32Array(256 * 3);
+    for (var i = 0; i < 256; i++) {
+      var t = i / 255;
+      var k = 0;
+      while (k < stops.length - 2 && t > stops[k + 1].pos) k++;
+      var a = stops[k], b = stops[k + 1];
+      var u = Math.max(0, Math.min(1, (t - a.pos) / (b.pos - a.pos)));
+      out[i * 3]     = a.lin[0] + (b.lin[0] - a.lin[0]) * u;
+      out[i * 3 + 1] = a.lin[1] + (b.lin[1] - a.lin[1]) * u;
+      out[i * 3 + 2] = a.lin[2] + (b.lin[2] - a.lin[2]) * u;
+    }
+    return out;
+  });
+
+  var colors = [];
+  var bgColor = PALETTES[0].bg;
+
+  function rebuildColors() {
+    var lin = rampLin[state.palette] || rampLin[0];
+    var gain = state.brightness / 100;
+    var arr = new Array(256);
+    for (var i = 0; i < 256; i++) {
+      arr[i] = 'rgb(' + toSrgb(lin[i * 3] * gain) + ',' + toSrgb(lin[i * 3 + 1] * gain) + ',' + toSrgb(lin[i * 3 + 2] * gain) + ')';
+    }
+    colors = arr;
+    bgColor = (PALETTES[state.palette] || PALETTES[0]).bg;
+    document.documentElement.style.background = bgColor;
+    document.body.style.background = bgColor;
+  }
+
+  /* --------------------------- 画布与布局 --------------------------- */
+
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d', { alpha: false });
+
+  var cols = 0, rows = 0, cellSize = 0, radius = 0;
+  var cellX = null, cellY = null, nxArr = null, nyArr = null;
+  var twPhase = null, twFreq = null, twGate = null;
+  var vigGrad = null;
+  var layoutDirty = true;
+  var dirtyDraw = true;
+
+  function hash(i, j, s) {
+    var n = Math.imul(i + 1, 374761393) ^ Math.imul(j + 1, 668265263) ^ Math.imul(s + 17, 982451653);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    n ^= n >>> 16;
+    return (n >>> 0) / 4294967296;
+  }
+
+  // 缓冲区直接按「物理设备像素」分配：任意 DPI（1.25× / 1.5× / 2× / 3× …）都不做截断，
+  // 格子的取整与坐标都在物理像素上进行，所以每个格子始终是干净的矢量方块。
+  // 只有超出 8K 画布面积时才会按比例降采样（避免显存爆掉），此时仍保持整屏 1:1 覆盖。
+  var MAX_CANVAS_PIXELS = 7680 * 4320;
+  function pixelRatio(w, h) {
+    var d = window.devicePixelRatio || 1;
+    if (w * d * h * d > MAX_CANVAS_PIXELS) d = Math.sqrt(MAX_CANVAS_PIXELS / (w * h));
+    return d;
+  }
+
+  function resize() {
+    var w = Math.max(1, window.innerWidth);
+    var h = Math.max(1, window.innerHeight);
+    var dpr = pixelRatio(w, h);
+    var cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== cw) canvas.width = cw;
+    if (canvas.height !== ch) canvas.height = ch;
+    layoutDirty = true;
+    dirtyDraw = true;
+  }
+
+  function ensureSize() {
+    var w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    var dpr = pixelRatio(w, h);
+    var cw = Math.max(1, Math.round(w * dpr)), ch = Math.max(1, Math.round(h * dpr));
+    if (canvas.width !== cw || canvas.height !== ch) resize();
+  }
+
+  function buildLayout() {
+    layoutDirty = false;
+    var cw = canvas.width, ch = canvas.height;
+    var N = Math.round(state.gridCount);
+    var longSide = Math.max(cw, ch);
+
+    cols = Math.max(2, Math.round(N * cw / longSide));
+    rows = Math.max(2, Math.round(N * ch / longSide));
+
+    var pitchX = cw / cols, pitchY = ch / rows;
+    var s = Math.max(1, Math.floor(Math.min(pitchX, pitchY) * (1 - state.cellGap / 100)));
+    cellSize = s;
+    radius = Math.min(s / 2, (s / 2) * (state.cornerRound / 50));
+
+    cellX = new Int32Array(cols);
+    nxArr = new Float32Array(cols);
+    for (var i = 0; i < cols; i++) {
+      cellX[i] = Math.round((i + 0.5) * pitchX - s / 2);
+      nxArr[i] = (cellX[i] + s / 2 - cw / 2) / (longSide / 2);
+    }
+    cellY = new Int32Array(rows);
+    nyArr = new Float32Array(rows);
+    for (var j = 0; j < rows; j++) {
+      cellY[j] = Math.round((j + 0.5) * pitchY - s / 2);
+      nyArr[j] = (cellY[j] + s / 2 - ch / 2) / (longSide / 2);
+    }
+
+    // 每格的闪烁参数（确定性哈希，保证重绘/改尺寸后星星位置稳定）
+    twPhase = new Float32Array(cols * rows);
+    twFreq = new Float32Array(cols * rows);
+    twGate = new Uint8Array(cols * rows);
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        var k = r * cols + c;
+        twPhase[k] = hash(c, r, 11) * 6.2831853;
+        twFreq[k] = 0.55 + hash(c, r, 23) * 1.15;
+        twGate[k] = hash(c, r, 37) > 0.84 ? 1 : 0;
+      }
+    }
+
+    vigGrad = ctx.createRadialGradient(cw * 0.5, ch * 0.46, Math.min(cw, ch) * 0.28, cw * 0.5, ch * 0.5, Math.hypot(cw, ch) * 0.62);
+    vigGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    vigGrad.addColorStop(0.62, 'rgba(0,0,0,0.10)');
+    vigGrad.addColorStop(1, 'rgba(0,0,0,0.42)');
+  }
+
+  /* ----------------------------- 渲染 ----------------------------- */
+
+  var BAYER = (function () {
+    var m = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+    var out = new Float32Array(16);
+    for (var i = 0; i < 16; i++) out[i] = m[i] / 16;
+    return out;
+  })();
+  var DITHER_LEVELS = 16;
+
+  // 极光帘场均：ux 沿长边归一化到 [-1,1]，uy 按同一比例缩放（保持各向同性）
+  function field(ux, uy, T) {
+    // 主带：一条随水平位置波动、缓慢流动的亮带
+    var w1 = 0.92 * Math.sin(ux * 1.30 + T * 0.42 + 0.6)
+           + 0.58 * Math.sin(ux * 2.05 - T * 0.31 + 1.9 + 1.15 * Math.sin(ux * 0.72 + T * 0.19))
+           + 0.34 * Math.sin(ux * 0.60 + uy * 1.80 + T * 0.50 + 0.3);
+    var c1 = Math.cos(uy * 3.30 + w1);
+    var f = 0, a, b;
+    if (c1 > 0) { a = c1 * c1; a *= a; a *= a; f = a / c1; }         // cos^7：核心亮、边缘迅速衰减
+
+    // 副带：更细更淡的第二条光带
+    var w2 = 0.80 * Math.sin(ux * 1.05 - T * 0.27 + 2.4)
+           + 0.55 * Math.sin(ux * 1.90 + T * 0.36 + 0.8 + 0.9 * Math.sin(ux * 0.55 - T * 0.21));
+    var c2 = Math.cos(uy * 2.50 + w2 + 1.15);
+    if (c2 > 0) { b = c2 * c2; b *= b; b *= b; b = b * c2 * c2 * c2; f += b * 0.5; } // cos^11 * 0.5
+
+    // 底色微光：让暗部也有极淡的冷暖起伏
+    var amb = 0.5 + 0.5 * Math.sin(ux * 0.9 + T * 0.23 + Math.sin(uy * 1.4 - T * 0.17) * 0.8);
+    f += 0.05 + 0.09 * amb * amb;
+    return f > 1 ? 1 : f;
+  }
+
+  function draw(twinkleT, flowT) {
+    var cw = canvas.width, ch = canvas.height;
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, cw, ch);
+
+    var i, j, k, f, v, idx, x, y, s = cellSize, rad = radius;
+    var colsN = cols, rowsN = rows;
+    var ditherOn = !!state.dither;
+    var q = DITHER_LEVELS - 1;
+    var round = rad > 0.5;
+
+    for (j = 0; j < rowsN; j++) {
+      y = cellY[j];
+      for (i = 0; i < colsN; i++) {
+        f = field(nxArr[i], nyArr[j], flowT);
+
+        k = j * colsN + i;
+        if (twGate[k]) {
+          v = Math.sin(twinkleT * twFreq[k] + twPhase[k]);
+          if (v > 0) {
+            v = v * v; v = v * v; v = v * v; v = v * v; // v^16：短促的闪烁
+            f += v * 0.55;
+            if (f > 1) f = 1;
+          }
+        }
+
+        if (ditherOn) {
+          v = Math.floor(f * q + BAYER[((j & 3) << 2) | (i & 3)]);
+          if (v < 0) v = 0; else if (v > q) v = q;
+          f = v / q;
+        }
+
+        idx = (f * 255 + 0.5) | 0;
+        ctx.fillStyle = colors[idx];
+        x = cellX[i];
+        if (round) {
+          ctx.beginPath();
+          ctx.roundRect(x, y, s, s, rad);
+          ctx.fill();
+        } else {
+          ctx.fillRect(x, y, s, s);
+        }
+      }
+    }
+
+    if (state.vignette && vigGrad) {
+      ctx.fillStyle = vigGrad;
+      ctx.fillRect(0, 0, cw, ch);
+    }
+  }
+
+  /* ----------------------------- 主循环 ----------------------------- */
+
+  var paused = false;
+  var twinkleT = 0;
+  var flowT = 0;
+  var lastTick = performance.now();
+  var timeOffset = 0;
+
+  function renderOnce() {
+    if (layoutDirty) buildLayout();
+    draw(twinkleT + timeOffset, flowT + timeOffset);
+    dirtyDraw = false;
+  }
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    ensureSize();   // 尺寸/DPI 变化 → resize() 会置 layoutDirty 与 dirtyDraw
+    if (paused) {
+      if (dirtyDraw) renderOnce();   // 暂停期间只有属性/尺寸变化才重绘
+      lastTick = now;
+      return;
+    }
+    var dt = (now - lastTick) / 1000;
+    if (dt < 1 / 31) return;          // 约 30fps：壁纸够用且省电
+    if (dt > 0.25) dt = 0.25;
+    lastTick = now;
+
+    var sp = state.speed / 100;
+    twinkleT += dt * sp;
+    flowT += dt * 1.05 * sp;
+    renderOnce();
+  }
+
+  /* --------------------------- 属性与桥接 --------------------------- */
+
+  function setProp(name, value) {
+    if (Object.prototype.hasOwnProperty.call(LIMITS, name)) {
+      var v = Number(value);
+      if (!isFinite(v)) return;
+      var lim = LIMITS[name];
+      v = Math.max(lim[0], Math.min(lim[1], v));
+      if (name === 'gridCount' || name === 'palette') v = Math.round(v);
+      state[name] = v;
+      if (name === 'palette' || name === 'brightness') rebuildColors();
+      if (name === 'gridCount' || name === 'cellGap' || name === 'cornerRound') layoutDirty = true;
+      dirtyDraw = true;
+      syncPanel(name);
+    } else if (BOOL_KEYS.indexOf(name) !== -1) {
+      state[name] = !!value;
+      dirtyDraw = true;
+      syncPanel(name);
+    }
+  }
+
+  // Lively 全局钩子：必须挂在 window 上，不能用模块作用域
+  window.livelyPropertyListener = function (name, val) {
+    setProp(name, val);
+  };
+
+  window.livelyWallpaperPlaybackChanged = function (data) {
+    try {
+      var obj = JSON.parse(data);
+      paused = !!obj.IsPaused;
+      if (!paused) lastTick = performance.now();
+    } catch (e) { /* ignore */ }
+  };
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) lastTick = performance.now();
+  });
+
+  /* --------------------------- 浏览器预览面板 --------------------------- */
+
+  var isLively = !!(window.chrome && window.chrome.webview);
+  var params = new URLSearchParams(location.search);
+  var showPanel = params.has('ui') || (!isLively && !params.has('clean'));
+
+  var CONTROLS = [
+    { key: 'gridCount', type: 'range', label: '网格密度', hint: '长边格数' },
+    { key: 'cellGap', type: 'range', label: '格子间距', hint: '%', suffix: '%' },
+    { key: 'cornerRound', type: 'range', label: '圆角', hint: '0–50' },
+    { key: 'speed', type: 'range', label: '流动速度', hint: '%', suffix: '%' },
+    { key: 'brightness', type: 'range', label: '亮度', hint: '%', suffix: '%' },
+    { key: 'palette', type: 'select', label: '配色', options: PALETTES.map(function (p) { return p.name; }) },
+    { key: 'dither', type: 'check', label: '像素抖动', hint: 'Bayer 4×4 有序抖动' },
+    { key: 'vignette', type: 'check', label: '暗角' }
+  ];
+
+  function formatValue(key, v) {
+    var c = CONTROLS.filter(function (x) { return x.key === key; })[0];
+    return c && c.suffix ? v + c.suffix : String(v);
+  }
+
+  function buildPanel() {
+    var panel = document.getElementById('panel');
+    if (!showPanel) { panel.hidden = true; return; }
+    panel.hidden = false;
+
+    var head = document.createElement('div');
+    head.className = 'p-head';
+    head.innerHTML = '<span class="p-dot"></span><span class="p-title">Pixel Flow · 像素流</span>';
+    panel.appendChild(head);
+
+    var sub = document.createElement('div');
+    sub.className = 'p-sub';
+    sub.textContent = '浏览器预览面板。装进 Lively 后，请在壁纸右键 → Customise 里调整同样的参数。';
+    panel.appendChild(sub);
+
+    CONTROLS.forEach(function (c) {
+      if (c.type === 'range') {
+        var box = document.createElement('div');
+        box.className = 'ctrl';
+        var top = document.createElement('div');
+        top.className = 'ctrl-top';
+        var k = document.createElement('span');
+        k.className = 'k';
+        k.textContent = c.label;
+        var v = document.createElement('span');
+        v.className = 'v';
+        v.dataset.v = c.key;
+        v.textContent = formatValue(c.key, state[c.key]);
+        top.appendChild(k); top.appendChild(v);
+        var input = document.createElement('input');
+        input.type = 'range';
+        input.min = LIMITS[c.key][0];
+        input.max = LIMITS[c.key][1];
+        input.step = c.key === 'speed' ? 5 : 1;
+        input.value = state[c.key];
+        input.dataset.k = c.key;
+        input.addEventListener('input', function () { setProp(c.key, input.value); });
+        box.appendChild(top); box.appendChild(input);
+        panel.appendChild(box);
+      } else if (c.type === 'select') {
+        var box2 = document.createElement('div');
+        box2.className = 'ctrl';
+        var top2 = document.createElement('div');
+        top2.className = 'ctrl-top';
+        var k2 = document.createElement('span');
+        k2.className = 'k'; k2.textContent = c.label;
+        top2.appendChild(k2);
+        var sel = document.createElement('select');
+        sel.dataset.k = c.key;
+        c.options.forEach(function (name, idx) {
+          var o = document.createElement('option');
+          o.value = idx; o.textContent = name;
+          sel.appendChild(o);
+        });
+        sel.value = state[c.key];
+        sel.addEventListener('change', function () { setProp(c.key, sel.selectedIndex); });
+        box2.appendChild(top2); box2.appendChild(sel);
+        panel.appendChild(box2);
+      } else if (c.type === 'check') {
+        var lab = document.createElement('label');
+        lab.className = 'chk';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = !!state[c.key];
+        cb.dataset.k = c.key;
+        cb.addEventListener('change', function () { setProp(c.key, cb.checked); });
+        var sp = document.createElement('span');
+        sp.textContent = c.label + (c.hint ? '（' + c.hint + '）' : '');
+        lab.appendChild(cb); lab.appendChild(sp);
+        panel.appendChild(lab);
+      }
+    });
+
+    var foot = document.createElement('div');
+    foot.className = 'p-foot';
+    foot.textContent = '按 H 隐藏 / 显示面板';
+    panel.appendChild(foot);
+  }
+
+  function syncPanel(changedKey) {
+    if (!showPanel) return;
+    var el = document.querySelector('#panel [data-k="' + changedKey + '"]');
+    if (el) {
+      if (el.type === 'checkbox') el.checked = !!state[changedKey];
+      else if (el.tagName === 'SELECT') el.value = String(state[changedKey]);
+      else el.value = state[changedKey];
+    }
+    var out = document.querySelector('#panel [data-v="' + changedKey + '"]');
+    if (out) out.textContent = formatValue(changedKey, state[changedKey]);
+  }
+
+  /* ----------------------------- 初始化 ----------------------------- */
+
+  function readUrlParams() {
+    if (params.has('t')) timeOffset = parseFloat(params.get('t')) || 0;
+    if (params.has('grid')) setProp('gridCount', params.get('grid'));
+    if (params.has('gap')) setProp('cellGap', params.get('gap'));
+    if (params.has('round')) setProp('cornerRound', params.get('round'));
+    if (params.has('speed')) setProp('speed', params.get('speed'));
+    if (params.has('bright')) setProp('brightness', params.get('bright'));
+    if (params.has('pal')) {
+      var p = params.get('pal');
+      var n = Number(p);
+      setProp('palette', isFinite(n) ? n : Math.max(0, PALETTES.findIndex(function (x) { return x.name === p; })));
+    }
+    if (params.has('dither')) setProp('dither', params.get('dither') !== '0');
+    if (params.has('novig')) setProp('vignette', params.get('novig') === '0');
+  }
+
+  rebuildColors();
+  readUrlParams();
+  resize();
+  buildPanel();
+
+  window.addEventListener('resize', resize);
+  window.addEventListener('keydown', function (e) {
+    if ((e.key === 'h' || e.key === 'H') && showPanel) {
+      var panel = document.getElementById('panel');
+      panel.hidden = !panel.hidden;
+    }
+  });
+
+  // 首帧立即绘制，避免加载瞬间黑屏
+  buildLayout();
+  draw(timeOffset, timeOffset);
+  dirtyDraw = false;
+  lastTick = performance.now();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

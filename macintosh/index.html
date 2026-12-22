@@ -1,0 +1,1553 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Macintosh · 经典像素</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #111; }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  #panel {
+    position: fixed; left: 18px; top: 18px; width: 248px;
+    padding: 14px 16px 12px; border-radius: 14px;
+    background: rgba(9, 13, 21, .72);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+    border: 1px solid rgba(255, 255, 255, .09);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, .35);
+    color: #e9eef5;
+    font: 12px/1.5 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none;
+  }
+  #panel[hidden] { display: none; }
+  .p-head { display: flex; align-items: center; gap: 8px; }
+  .p-dot { width: 8px; height: 8px; border-radius: 50%; background: #f5f1e6; box-shadow: 0 0 10px rgba(245, 241, 230, .7); }
+  .p-title { font-size: 13px; font-weight: 600; letter-spacing: .2px; }
+  .p-sub { margin: 4px 0 10px; font-size: 11px; color: rgba(233, 238, 245, .5); line-height: 1.55; }
+  .ctrl { margin: 8px 0 10px; }
+  .ctrl-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 4px; }
+  .k { color: rgba(233, 238, 245, .86); }
+  .v { color: #f5f1e6; font-variant-numeric: tabular-nums; font-size: 11px; }
+  input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 4px; margin: 4px 0; border-radius: 2px; outline: none; background: rgba(255, 255, 255, .14); }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #f5f1e6; border: 2px solid #0b111a; box-shadow: 0 0 0 1px rgba(245, 241, 230, .45); cursor: pointer; }
+  select { width: 100%; height: 28px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, .12); background: rgba(255, 255, 255, .06); color: #e9eef5; font: inherit; outline: none; }
+  select option { background: #0d121b; color: #e9eef5; }
+  .chk { display: flex; align-items: center; gap: 8px; margin: 7px 0; cursor: pointer; }
+  .chk input { width: 14px; height: 14px; margin: 0; accent-color: #f5f1e6; cursor: pointer; }
+  .p-foot { margin-top: 10px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, .08); font-size: 11px; color: rgba(233, 238, 245, .42); }
+</style>
+</head>
+<body>
+<canvas id="stage" aria-hidden="true"></canvas>
+<div id="panel" hidden></div>
+<script>
+(function () {
+  'use strict';
+
+  /* ------------------------------------------------------------------ *
+   *  Macintosh · 经典像素
+   *  仿 macOS "Macintosh" 复古动态壁纸（1-bit 位图 → 倾斜正交视角的立体像素块）
+   *  全部图形为原创程序化绘制；兼容 Lively Wallpaper
+   * ------------------------------------------------------------------ */
+
+  var SW = 512, SH = 342;
+
+  /* ============================== 状态 ============================== */
+
+  var SCHEMES = [
+    { id: 'spectrum', name: '光谱' },
+    { id: 'accent',   name: '强调色', rgb: [0.34, 0.36, 0.90] },
+    { id: 'blue',     name: '蓝',   rgb: [0.00, 0.478, 1.00] },
+    { id: 'red',      name: '红',   rgb: [1.00, 0.231, 0.188] },
+    { id: 'purple',   name: '紫',   rgb: [0.686, 0.322, 0.871] },
+    { id: 'yellow',   name: '黄',   rgb: [1.00, 0.800, 0.000] },
+    { id: 'darkgray', name: '深灰', rgb: [0.165, 0.150, 0.150] },
+    { id: 'gray',     name: '灰',   rgb: [0.700, 0.700, 0.770] },
+    { id: 'green',    name: '绿',   rgb: [0.204, 0.780, 0.349] },
+    { id: 'orange',   name: '橙',   rgb: [1.00, 0.584, 0.000] },
+    { id: 'random',   name: '随机' }
+  ];
+
+  var SCENE_NAMES = ['自动轮播', '开机画面', '图标花园', 'MacPaint', 'MacWrite', '控制面板', '计算器', '访达', '关机'];
+
+  var state = {
+    sceneMode: 0,      // 0 自动，1..8 指定场景
+    scheme: 0,         // 配色索引
+    darkMode: false,   // 深色外观
+    contrast: 20,      // 方块对比度（%），20 = 桌面壁纸默认
+    shadow: 38,        // 阴影峰值不透明度（%）
+    speed: 100,        // 速度（%）
+    zoom: 100          // 全局缩放（%）
+  };
+  var LIMITS = {
+    sceneMode: [0, SCENE_NAMES.length - 1],
+    scheme: [0, SCHEMES.length - 1],
+    contrast: [10, 70],
+    shadow: [0, 80],
+    speed: [25, 300],
+    zoom: [75, 130]
+  };
+  var BOOL_KEYS = ['darkMode'];
+
+  /* ============================== 工具 ============================== */
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function clamp01(v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+  function ease(u) { u = clamp01(u); return u * u * (3 - 2 * u); }
+
+  function hash(i, j, s) {
+    var n = Math.imul(i + 1, 374761393) ^ Math.imul(j + 1, 668265263) ^ Math.imul(s + 17, 982451653);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    n ^= n >>> 16;
+    return (n >>> 0) / 4294967296;
+  }
+
+  // 关键帧插值：keys = [[t, [x,y,z]], ...]，smoothstep 缓动
+  function kf(t, keys) {
+    if (t <= keys[0][0]) return keys[0][1];
+    for (var i = 0; i < keys.length - 1; i++) {
+      var a = keys[i], b = keys[i + 1];
+      if (t <= b[0]) {
+        var u = ease((t - a[0]) / (b[0] - a[0]));
+        if (Array.isArray(a[1])) return a[1].map(function (v, j) { return v + (b[1][j] - v) * u; });
+        return a[1] + (b[1] - a[1]) * u;
+      }
+    }
+    return keys[keys.length - 1][1];
+  }
+
+  function cursorTrack(t, keys) {
+    if (t <= keys[0][0]) return [keys[0][1][0], keys[0][1][1]];
+    for (var i = 0; i < keys.length - 1; i++) {
+      var a = keys[i], b = keys[i + 1];
+      if (t <= b[0]) {
+        var u = ease((t - a[0]) / (b[0] - a[0]));
+        return [a[1][0] + (b[1][0] - a[1][0]) * u, a[1][1] + (b[1][1] - a[1][1]) * u];
+      }
+    }
+    var l = keys[keys.length - 1][1];
+    return [l[0], l[1]];
+  }
+
+  function hsl2rgb(h, s, l) {
+    h = ((h % 1) + 1) % 1;
+    var q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    function f(p, q, t) {
+      t = ((t % 1) + 1) % 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 0.5) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    }
+    return [f(p, q, h + 1 / 3), f(p, q, h), f(p, q, h - 1 / 3)];
+  }
+  function cssRgb(c) {
+    return 'rgb(' + Math.round(clamp01(c[0]) * 255) + ',' + Math.round(clamp01(c[1]) * 255) + ',' + Math.round(clamp01(c[2]) * 255) + ')';
+  }
+
+  /* ============================== 字体 ============================== */
+
+  var GLYPH_SRC = {
+    'A': '01110/10001/10001/11111/10001/10001/10001/00000',
+    'B': '11110/10001/10001/11110/10001/10001/11110/00000',
+    'C': '01111/10000/10000/10000/10000/10000/01111/00000',
+    'D': '11110/10001/10001/10001/10001/10001/11110/00000',
+    'E': '11111/10000/10000/11110/10000/10000/11111/00000',
+    'F': '11111/10000/10000/11110/10000/10000/10000/00000',
+    'G': '01111/10000/10000/10011/10001/10001/01111/00000',
+    'H': '10001/10001/10001/11111/10001/10001/10001/00000',
+    'I': '11111/00100/00100/00100/00100/00100/11111/00000',
+    'J': '00111/00001/00001/00001/00001/10001/01110/00000',
+    'K': '10001/10010/10100/11000/10100/10010/10001/00000',
+    'L': '10000/10000/10000/10000/10000/10000/11111/00000',
+    'M': '10001/11011/10101/10101/10001/10001/10001/00000',
+    'N': '10001/11001/10101/10011/10001/10001/10001/00000',
+    'O': '01110/10001/10001/10001/10001/10001/01110/00000',
+    'P': '11110/10001/10001/11110/10000/10000/10000/00000',
+    'Q': '01110/10001/10001/10001/10101/10010/01101/00000',
+    'R': '11110/10001/10001/11110/10100/10010/10001/00000',
+    'S': '01111/10000/10000/01110/00001/00001/11110/00000',
+    'T': '11111/00100/00100/00100/00100/00100/00100/00000',
+    'U': '10001/10001/10001/10001/10001/10001/01110/00000',
+    'V': '10001/10001/10001/10001/10001/01010/00100/00000',
+    'W': '10001/10001/10001/10101/10101/11011/10001/00000',
+    'X': '10001/10001/01010/00100/01010/10001/10001/00000',
+    'Y': '10001/10001/01010/00100/00100/00100/00100/00000',
+    'Z': '11111/00001/00010/00100/01000/10000/11111/00000',
+    'a': '00000/00000/01110/00001/01111/10001/01111/00000',
+    'b': '10000/10000/11110/10001/10001/10001/11110/00000',
+    'c': '00000/00000/01110/10001/10000/10001/01110/00000',
+    'd': '00001/00001/01111/10001/10001/10001/01111/00000',
+    'e': '00000/00000/01110/10001/11111/10000/01110/00000',
+    'f': '00110/01001/01000/11100/01000/01000/01000/00000',
+    'g': '00000/00000/01111/10001/10001/01111/00001/01110',
+    'h': '10000/10000/11110/10001/10001/10001/10001/00000',
+    'i': '00100/00000/01100/00100/00100/00100/01110/00000',
+    'j': '00010/00000/00110/00010/00010/00010/10010/01100',
+    'k': '10000/10000/10010/10100/11000/10100/10010/00000',
+    'l': '01100/00100/00100/00100/00100/00100/01110/00000',
+    'm': '00000/00000/11010/10101/10101/10101/10101/00000',
+    'n': '00000/00000/11110/10001/10001/10001/10001/00000',
+    'o': '00000/00000/01110/10001/10001/10001/01110/00000',
+    'p': '00000/00000/11110/10001/10001/11110/10000/10000',
+    'q': '00000/00000/01111/10001/10001/01111/00001/00001',
+    'r': '00000/00000/10110/11001/10000/10000/10000/00000',
+    's': '00000/00000/01111/10000/01110/00001/11110/00000',
+    't': '01000/01000/11100/01000/01000/01001/00110/00000',
+    'u': '00000/00000/10001/10001/10001/10001/01111/00000',
+    'v': '00000/00000/10001/10001/10001/01010/00100/00000',
+    'w': '00000/00000/10001/10001/10101/10101/01010/00000',
+    'x': '00000/00000/10001/01010/00100/01010/10001/00000',
+    'y': '00000/00000/10001/10001/10001/01111/00001/01110',
+    'z': '00000/00000/11111/00010/00100/01000/11111/00000',
+    '0': '01110/10001/10011/10101/11001/10001/01110/00000',
+    '1': '00100/01100/00100/00100/00100/00100/01110/00000',
+    '2': '01110/10001/00001/00110/01000/10000/11111/00000',
+    '3': '11110/00001/00001/01110/00001/00001/11110/00000',
+    '4': '00010/00110/01010/10010/11111/00010/00010/00000',
+    '5': '11111/10000/11110/00001/00001/10001/01110/00000',
+    '6': '01110/10000/10000/11110/10001/10001/01110/00000',
+    '7': '11111/00001/00010/00100/01000/01000/01000/00000',
+    '8': '01110/10001/10001/01110/10001/10001/01110/00000',
+    '9': '01110/10001/10001/01111/00001/00001/01110/00000',
+    ' ': '00000/00000/00000/00000/00000/00000/00000/00000',
+    '.': '00000/00000/00000/00000/00000/00100/00100/00000',
+    ',': '00000/00000/00000/00000/00000/00100/00100/01000',
+    '!': '00100/00100/00100/00100/00100/00000/00100/00000',
+    '?': '01110/10001/00001/00110/00100/00000/00100/00000',
+    "'": '00100/00100/00000/00000/00000/00000/00000/00000',
+    '"': '01010/01010/00000/00000/00000/00000/00000/00000',
+    '-': '00000/00000/00100/00100/00100/00000/00000/00000',
+    '_': '00000/00000/00000/00000/00000/00000/00000/11111',
+    ':': '00000/00100/00100/00000/00100/00100/00000/00000',
+    ';': '00000/00100/00100/00000/00100/00100/01000/00000',
+    '/': '00001/00010/00010/00100/01000/01000/10000/00000',
+    '(': '00010/00100/01000/01000/01000/00100/00010/00000',
+    ')': '01000/00100/00010/00010/00010/00100/01000/00000',
+    '&': '01100/10010/10100/01000/10101/10010/01101/00000',
+    '+': '00000/00100/00100/11111/00100/00100/00000/00000',
+    '=': '00000/00000/11111/00000/11111/00000/00000/00000',
+    '*': '00000/10101/01110/11111/01110/10101/00000/00000',
+    '%': '10001/10010/00010/00100/01000/01001/10001/00000',
+    '#': '01010/01010/11111/01010/11111/01010/01010/00000',
+    '<': '00010/00100/01000/10000/01000/00100/00010/00000',
+    '>': '01000/00100/00010/00001/00010/00100/01000/00000',
+    '[': '01110/01000/01000/01000/01000/01000/01110/00000',
+    ']': '01110/00010/00010/00010/00010/00010/01110/00000'
+  };
+
+  var GLYPHS = {};
+  (function () {
+    for (var ch in GLYPH_SRC) {
+      var rows = GLYPH_SRC[ch].split('/'), arr = new Uint8Array(8);
+      for (var r = 0; r < 8; r++) {
+        var m = 0, s = rows[r] || '00000';
+        for (var c = 0; c < 5; c++) if (s.charAt(c) === '1') m |= 16 >> c;
+        arr[r] = m;
+      }
+      GLYPHS[ch] = arr;
+    }
+  })();
+
+  /* ============================== 1-bit 绘制器 ============================== */
+
+  var BITS = new Uint8Array(SW * SH);
+  var RV = null; // 区域揭幕（Bayer 溶解）：{x,y,w,h,p}
+
+  function pt(x, y, v) {
+    if (x < 0 || y < 0 || x >= SW || y >= SH) return;
+    if (v === undefined) v = 1;
+    BITS[y * SW + x] = v;
+  }
+
+  function rect(x, y, w, h, v) {
+    x = Math.round(x); y = Math.round(y); w = Math.round(w); h = Math.round(h);
+    if (v === undefined) v = 1;
+    if (w <= 0 || h <= 0) return;
+    for (var yy = y; yy < y + h; yy++) for (var xx = x; xx < x + w; xx++) pt(xx, yy, v);
+  }
+
+  function frame(x, y, w, h, t, v) {
+    t = Math.max(1, Math.round(t || 1));
+    if (v === undefined) v = 1;
+    rect(x, y, w, t, v);
+    rect(x, y + h - t, w, t, v);
+    rect(x, y, t, h, v);
+    rect(x + w - t, y, t, h, v);
+  }
+
+  function line(x0, y0, x1, y1, t, v) {
+    x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+    t = Math.max(1, Math.round(t || 1));
+    if (v === undefined) v = 1;
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx - dy;
+    var off = Math.floor((t - 1) / 2);
+    for (var guard = 0; guard < 4096; guard++) {
+      rect(x0 - off, y0 - off, t, t, v);
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  function disc(cx, cy, r, v) {
+    if (v === undefined) v = 1;
+    var r2 = r * r;
+    for (var yy = Math.floor(cy - r); yy <= Math.ceil(cy + r); yy++) {
+      for (var xx = Math.floor(cx - r); xx <= Math.ceil(cx + r); xx++) {
+        var dx = xx + 0.5 - cx, dy = yy + 0.5 - cy;
+        if (dx * dx + dy * dy <= r2) pt(xx, yy, v);
+      }
+    }
+  }
+
+  function ring(cx, cy, r, t, v) {
+    if (v === undefined) v = 1;
+    t = Math.max(1, t || 1);
+    var ro = r + t / 2, ri = Math.max(0, r - t / 2), ro2 = ro * ro, ri2 = ri * ri;
+    for (var yy = Math.floor(cy - ro); yy <= Math.ceil(cy + ro); yy++) {
+      for (var xx = Math.floor(cx - ro); xx <= Math.ceil(cx + ro); xx++) {
+        var dx = xx + 0.5 - cx, dy = yy + 0.5 - cy, d2 = dx * dx + dy * dy;
+        if (d2 <= ro2 && d2 >= ri2) pt(xx, yy, v);
+      }
+    }
+  }
+
+  function arc(cx, cy, r, a0, a1, t, v) {
+    if (v === undefined) v = 1;
+    t = Math.max(1, t || 1);
+    var ro = r + t / 2, ro2 = ro * ro, ri2 = Math.max(0, r - t / 2) * Math.max(0, r - t / 2), TAU = Math.PI * 2;
+    for (var yy = Math.floor(cy - ro); yy <= Math.ceil(cy + ro); yy++) {
+      for (var xx = Math.floor(cx - ro); xx <= Math.ceil(cx + ro); xx++) {
+        var dx = xx + 0.5 - cx, dy = yy + 0.5 - cy, d2 = dx * dx + dy * dy;
+        if (d2 > ro2 || d2 < ri2) continue;
+        var ang = Math.atan2(dy, dx);
+        if (ang < 0) ang += TAU;
+        if (ang >= a0 && ang <= a1) pt(xx, yy, v);
+      }
+    }
+  }
+
+  function rrInside(px, py, x, y, w, h, r) {
+    var dx = Math.abs(px + 0.5 - (x + w / 2)) - (w / 2 - r);
+    var dy = Math.abs(py + 0.5 - (y + h / 2)) - (h / 2 - r);
+    var qx = Math.max(dx, 0), qy = Math.max(dy, 0);
+    return Math.sqrt(qx * qx + qy * qy) + Math.min(Math.max(dx, dy), 0) - r < 0;
+  }
+
+  function rrectFill(x, y, w, h, r, v) {
+    if (v === undefined) v = 1;
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    for (var yy = Math.floor(y); yy < Math.ceil(y + h); yy++)
+      for (var xx = Math.floor(x); xx < Math.ceil(x + w); xx++)
+        if (rrInside(xx, yy, x, y, w, h, r)) pt(xx, yy, v);
+  }
+
+  function rrectFrame(x, y, w, h, r, t, v) {
+    if (v === undefined) v = 1;
+    t = Math.max(1, t || 1);
+    r = Math.max(0, Math.min(r, w / 2, h / 2));
+    for (var yy = Math.floor(y); yy < Math.ceil(y + h); yy++) {
+      for (var xx = Math.floor(x); xx < Math.ceil(x + w); xx++) {
+        if (!rrInside(xx, yy, x, y, w, h, r)) continue;
+        if (w - 2 * t > 0 && h - 2 * t > 0 && rrInside(xx, yy, x + t, y + t, w - 2 * t, h - 2 * t, Math.max(0, r - t))) continue;
+        pt(xx, yy, v);
+      }
+    }
+  }
+
+  function pattern(x, y, w, h, kind, v) {
+    if (v === undefined) v = 1;
+    for (var yy = y; yy < y + h; yy++) {
+      for (var xx = x; xx < x + w; xx++) {
+        var on = false;
+        if (kind === '50') on = ((xx + yy) & 1) === 0;
+        else if (kind === '25') on = (xx & 1) === 0 && (yy & 1) === 0;
+        else if (kind === '75') on = !((xx & 1) === 1 && (yy & 1) === 1);
+        else if (kind === 'dots') on = (xx & 3) === 1 && (yy & 3) === 1;
+        else if (kind === 'v') on = (xx & 1) === 0;
+        else if (kind === 'h') on = (yy & 1) === 0;
+        else if (kind === '12') on = (xx & 3) === 0 && (yy & 3) === 0;
+        if (on) pt(xx, yy, v);
+      }
+    }
+  }
+
+  function measure(str, sc) {
+    sc = sc || 1;
+    return str.length ? str.length * 6 * sc - sc : 0;
+  }
+
+  function text(str, x, y, sc, v) {
+    sc = sc || 1;
+    if (v === undefined) v = 1;
+    var cx = Math.round(x);
+    for (var i = 0; i < str.length; i++) {
+      var g = GLYPHS[str.charAt(i)] || GLYPHS['?'];
+      for (var r = 0; r < 8; r++) {
+        var m = g[r];
+        if (!m) continue;
+        for (var c = 0; c < 5; c++) if (m & (16 >> c)) rect(cx + c * sc, y + r * sc, sc, sc, v);
+      }
+      cx += 6 * sc;
+    }
+    return cx - sc;
+  }
+
+  function textC(str, cx, y, sc, v) {
+    sc = sc || 1;
+    return text(str, Math.round(cx - measure(str, sc) / 2), y, sc, v);
+  }
+
+  function sprite(rows, x, y, sc, v) {
+    sc = sc || 1;
+    if (v === undefined) v = 1;
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r];
+      for (var c = 0; c < row.length; c++) {
+        if (row.charAt(c) === '#') rect(x + c * sc, y + r * sc, sc, sc, v);
+      }
+    }
+  }
+
+  /* ============================== 精灵与图标 ============================== */
+
+  var APPLE_SPR = [
+    '.......##..',
+    '......###..',
+    '.....#.##..',
+    '.....#####.',
+    '...#######.',
+    '..########.',
+    '.#########.',
+    '.#########.',
+    '.#########.',
+    '.########..',
+    '..#######..',
+    '...#####...',
+    '....###....'
+  ];
+
+  var CURSOR_SPR = [
+    '#...........',
+    '##..........',
+    '###.........',
+    '####........',
+    '#####.......',
+    '######......',
+    '#######.....',
+    '########....',
+    '#########...',
+    '##########..',
+    '#####.......',
+    '##.##.......',
+    '#..##.......',
+    '....##......',
+    '.....##.....',
+    '.....##.....',
+    '......##....'
+  ];
+
+  function drawCursor(x, y) {
+    sprite(CURSOR_SPR, Math.round(x), Math.round(y), 1, 1);
+  }
+
+  // 经典笑脸 Mac（设计尺寸 40k × 48k）
+  function drawHappyMac(cx, cy, k) {
+    rrectFrame(cx - 20 * k, cy - 24 * k, 40 * k, 48 * k, 9 * k, Math.max(1, Math.round(2.1 * k)));
+    rrectFill(cx - 10.5 * k, cy - 11 * k, 5.5 * k, 9.5 * k, 2.2 * k);
+    rrectFill(cx + 5 * k, cy - 11 * k, 5.5 * k, 9.5 * k, 2.2 * k);
+    arc(cx, cy + 1.5 * k, 12.5 * k, 0.42, Math.PI - 0.42, Math.max(1, Math.round(2.4 * k)));
+  }
+  function iconHappy(cx, cy, k) { drawHappyMac(cx, cy, k * 0.44); }
+
+  function iconMac(cx, cy, k) {
+    rrectFrame(cx - 8 * k, cy - 9.5 * k, 16 * k, 19 * k, 2.6 * k, Math.max(1, Math.round(0.9 * k)));
+    rrectFrame(cx - 5.6 * k, cy - 6.8 * k, 11.2 * k, 8.4 * k, 1.3 * k, Math.max(1, Math.round(0.8 * k)));
+    rect(cx - 3.6 * k, cy + 4.2 * k, 7.2 * k, Math.max(1, Math.round(1.1 * k)));
+    rect(cx - 5.5 * k, cy + 7.2 * k, 11 * k, Math.max(1, Math.round(1.1 * k)));
+  }
+
+  function iconBomb(cx, cy, k) {
+    disc(cx - 0.5 * k, cy + 1.5 * k, 6 * k);
+    line(cx + 3.4 * k, cy - 3.2 * k, cx + 5.8 * k, cy - 6.6 * k, Math.max(1, Math.round(1.0 * k)));
+    line(cx + 7.4 * k, cy - 10.4 * k, cx + 7.4 * k, cy - 6.4 * k, 1);
+    line(cx + 5.4 * k, cy - 8.4 * k, cx + 9.4 * k, cy - 8.4 * k, 1);
+    disc(cx - 2.4 * k, cy - 0.4 * k, 1.2 * k, 0);
+  }
+
+  function iconFloppy(cx, cy, k) {
+    rrectFrame(cx - 7 * k, cy - 7 * k, 14 * k, 14 * k, 1.4 * k, Math.max(1, Math.round(1.0 * k)));
+    rect(cx - 3.6 * k, cy - 7 * k, 6.6 * k, Math.max(1, 4 * k));
+    rect(cx + 0.6 * k, cy - 5.6 * k, 1.6 * k, 2.4 * k, 0);
+    rrectFrame(cx - 5 * k, cy - 0.6 * k, 10 * k, 6.2 * k, 0.8 * k, Math.max(1, Math.round(0.8 * k)));
+    rect(cx - 3 * k, cy + 1.3 * k, 6 * k, 1);
+    rect(cx - 3 * k, cy + 3.3 * k, 4 * k, 1);
+  }
+
+  function iconFolder(cx, cy, k) {
+    rrectFrame(cx - 8.5 * k, cy - 3.4 * k, 17 * k, 11.4 * k, 1.5 * k, Math.max(1, Math.round(1.0 * k)));
+    rrectFrame(cx - 8.5 * k, cy - 6.8 * k, 7.6 * k, 4.4 * k, 1.1 * k, Math.max(1, Math.round(1.0 * k)));
+  }
+
+  function iconTrash(cx, cy, k) {
+    rect(cx - 7.5 * k, cy - 5.8 * k, 15 * k, Math.max(1, Math.round(1.6 * k)));
+    rrectFrame(cx - 2.6 * k, cy - 8.4 * k, 5.2 * k, 2.8 * k, 0.8 * k, Math.max(1, Math.round(0.8 * k)));
+    var tk = Math.max(1, Math.round(1.0 * k));
+    line(cx - 6.0 * k, cy - 4.0 * k, cx - 4.5 * k, cy + 8 * k, tk);
+    line(cx + 6.0 * k, cy - 4.0 * k, cx + 4.5 * k, cy + 8 * k, tk);
+    line(cx - 4.8 * k, cy + 8.0 * k, cx + 4.8 * k, cy + 8.0 * k, tk);
+    var rk = Math.max(1, Math.round(0.6 * k));
+    line(cx - 1.9 * k, cy - 2.4 * k, cx - 1.9 * k, cy + 6 * k, rk);
+    line(cx + 1.9 * k, cy - 2.4 * k, cx + 1.9 * k, cy + 6 * k, rk);
+  }
+
+  function iconDoc(cx, cy, k) {
+    rrectFrame(cx - 6.2 * k, cy - 8.4 * k, 12.4 * k, 16.8 * k, 1.2 * k, Math.max(1, Math.round(0.9 * k)));
+    line(cx + 2.2 * k, cy - 8.2 * k, cx + 6 * k, cy - 4.4 * k, Math.max(1, Math.round(0.8 * k)));
+    line(cx + 2.2 * k, cy - 8.2 * k, cx + 2.2 * k, cy - 4.4 * k, Math.max(1, Math.round(0.8 * k)));
+    var lw = Math.max(1, Math.round(0.9 * k));
+    rect(cx - 3.4 * k, cy - 1.2 * k, 6.8 * k, lw);
+    rect(cx - 3.4 * k, cy + 1.8 * k, 6.8 * k, lw);
+    rect(cx - 3.4 * k, cy + 4.8 * k, 4.2 * k, lw);
+  }
+
+  function iconClock(cx, cy, k) {
+    ring(cx, cy, 7 * k, Math.max(1, Math.round(1.0 * k)));
+    line(cx, cy, cx, cy - 4.6 * k, Math.max(1, Math.round(0.9 * k)));
+    line(cx, cy, cx + 3.2 * k, cy + 1.6 * k, Math.max(1, Math.round(0.9 * k)));
+    rect(cx - 0.9 * k, cy - 0.9 * k, 2.2 * k, 2.2 * k);
+    rect(cx - 0.8 * k, cy - 9.4 * k, 1.6 * k, 2.2 * k);
+  }
+
+  function iconApple(cx, cy, k) {
+    // 用几何图元拼出经典苹果：双圆瓣果身 + 顶/底凹陷 + 右侧咬口 + 斜向右上的叶子
+    var u = k * 0.52;
+    var bx = cx, by = cy + 2.2 * u;
+    disc(bx - 4.7 * u, by + 1.3 * u, 6.6 * u);
+    disc(bx + 4.7 * u, by + 1.3 * u, 6.6 * u);
+    disc(bx, by + 3.0 * u, 6.2 * u);
+    disc(bx, by - 6.2 * u, 2.3 * u, 0);       // 顶部凹陷
+    disc(bx, by + 9.6 * u, 2.0 * u, 0);       // 底部浅凹
+    disc(bx + 11.4 * u, by + 0.2 * u, 3.9 * u, 0); // 咬口
+    var lx0 = bx + 1.0 * u, ly0 = by - 6.0 * u, lx1 = bx + 8.6 * u, ly1 = by - 11.4 * u;
+    for (var i = 0; i <= 14; i++) {
+      var tt = i / 14;
+      disc(lx0 + (lx1 - lx0) * tt, ly0 + (ly1 - ly0) * tt, Math.sin(Math.PI * tt) * 1.95 * u + 0.3 * u);
+    }
+    line(lx0 + 0.8 * u, ly0 - 0.4 * u, lx1 - 1.2 * u, ly1 + 0.6 * u, Math.max(1, Math.round(0.5 * u)), 0);
+  }
+
+  function iconCommand(cx, cy, k) {
+    var t = Math.max(1, Math.round(0.95 * k)), r = 2.7 * k;
+    ring(cx - 3.1 * k, cy - 3.1 * k, r, t);
+    ring(cx + 3.1 * k, cy - 3.1 * k, r, t);
+    ring(cx - 3.1 * k, cy + 3.1 * k, r, t);
+    ring(cx + 3.1 * k, cy + 3.1 * k, r, t);
+    rect(cx - 4.4 * k, cy - 0.9 * k, 8.8 * k, 1.8 * k);
+    rect(cx - 0.9 * k, cy - 4.4 * k, 1.8 * k, 8.8 * k);
+  }
+
+  function iconHD(cx, cy, k) {
+    rrectFrame(cx - 16 * k, cy - 11 * k, 32 * k, 22 * k, 4 * k, Math.max(1, Math.round(1.4 * k)));
+    rect(cx - 9 * k, cy - 5 * k, 18 * k, Math.max(1, Math.round(1.4 * k)));
+    rect(cx - 9 * k, cy + 1 * k, 10 * k, Math.max(1, Math.round(1.4 * k)));
+    disc(cx + 9 * k, cy + 5 * k, 1.6 * k);
+  }
+
+  function iconSpeaker(cx, cy, k) {
+    rect(cx - 7 * k, cy - 2.2 * k, 4 * k, 4.4 * k);
+    var hh = Math.round(4.6 * k);
+    for (var yy = -hh; yy <= hh; yy++) {
+      var t = Math.abs(yy) / (4.6 * k);
+      var w = (1 - t) * 3.9 * k + 1;
+      rect(cx - 3 * k, cy + yy, w, 1);
+    }
+    var st = Math.max(1, Math.round(0.9 * k));
+    arc(cx + 2.2 * k, cy, 4.2 * k, -0.75, 0.75, st);
+    arc(cx + 2.2 * k, cy, 7.4 * k, -0.75, 0.75, st);
+  }
+
+  function miniIcon(kind, x, y) {
+    if (kind === 'folder') {
+      rrectFill(x, y + 5, 16, 9, 1.6);
+      rect(x, y + 2, 7, 4);
+      rect(x, y + 4, 2, 2);
+    } else {
+      rrectFrame(x + 2, y + 1, 12, 15, 1.5, 1);
+      rect(x + 5, y + 5, 6, 1);
+      rect(x + 5, y + 8, 6, 1);
+      rect(x + 5, y + 11, 4, 1);
+    }
+  }
+
+  /* ============================== 经典界面零件 ============================== */
+
+  function menuBar(titles) {
+    sprite(APPLE_SPR, 8, 3, 1, 1);
+    for (var i = 0; i < titles.length; i++) text(titles[i][0], titles[i][1], 3, 1);
+    rect(0, 19, SW, 1);
+  }
+
+  function drawWin(x, y, w, h, title) {
+    frame(x, y, w, h, 1);
+    rect(x + 1, y + 20, w - 2, 1);
+    frame(x + 7, y + 5, 11, 11, 1);
+    textC(title, x + w / 2, y + 6, 1);
+  }
+
+  function vScroll(x, y, w, h, pos) {
+    frame(x, y, w, h, 1);
+    for (var i = 0; i < 4; i++) rect(x + Math.round((w - (2 * i + 1)) / 2), y + 3 + i, 2 * i + 1, 1);
+    for (var i = 0; i < 4; i++) rect(x + Math.round((w - (7 - 2 * i)) / 2), y + h - 6 + i, 7 - 2 * i, 1);
+    pattern(x + 2, y + 9, w - 4, h - 18, 'dots');
+    var th = 22;
+    rect(x + 2, y + 10 + Math.round((h - 32 - th) * (pos === undefined ? 0.3 : pos)), w - 4, th);
+  }
+
+  /* ============================== 场景 ============================== */
+
+  /* ---------- 1. 开机画面 ---------- */
+  var S_BOOT = {
+    id: 'boot', name: '开机画面', dur: 9.2, gap: 0.15, roll: 1,
+    cam: function (t) {
+      return kf(t, [[0, [256, 122, 0.44]], [2.5, [256, 124, 0.48]], [3.9, [256, 183, 0.05]], [6.9, [256, 184, 0.06]], [9.2, [252, 186, 0.15]]]);
+    },
+    draw: function (t) {
+      drawHappyMac(256, 124, 1.5);
+      textC('Welcome to Macintosh', 256, 204, 2);
+    }
+  };
+
+  /* ---------- 2. 图标花园 ---------- */
+  var S_GARDEN = (function () {
+    var cols = [64, 141, 218, 295, 372, 449], rows = [62, 134, 206, 278];
+    var kinds = [iconMac, iconHappy, iconBomb, iconFloppy, iconFolder, iconTrash, iconDoc, iconClock, iconApple, iconCommand, iconHD, iconSpeaker];
+    var visits = [[64, 62], [141, 134], [218, 62], [295, 134], [372, 62], [449, 134], [372, 206], [218, 278]];
+    var ks = [[0, [300, 150]]], cs = [[0, [128, 92, 0.30]]];
+    for (var i = 0; i < visits.length; i++) {
+      var vt = i === 0 ? 0.5 : 1.0 + i * 1.3;
+      ks.push([vt, visits[i]]);
+      var cx = clamp(visits[i][0] + 10, 84, 428);
+      var cy = clamp(visits[i][1] + 8, 82, 260);
+      cs.push([Math.max(0, vt - 0.3), [cx, cy, 0.30]]);
+    }
+    var last = visits[visits.length - 1];
+    cs.push([12.3, [clamp(last[0] + 10, 84, 428), clamp(last[1] + 8, 82, 260), 0.44]]);
+    return {
+      id: 'icongarden', name: '图标花园', dur: 12.8, gap: 0.15, roll: -1,
+      cam: function (t) { return kf(t, cs); },
+      draw: function (t) {
+        for (var r = 0; r < 4; r++) {
+          for (var c = 0; c < 6; c++) {
+            kinds[(c + r * 5) % 12](cols[c], rows[r], 2.5);
+          }
+        }
+        var p = cursorTrack(t, ks);
+        for (var r = 0; r < 4; r++) {
+          for (var c = 0; c < 6; c++) {
+            if (Math.abs(p[0] - cols[c]) < 36 && Math.abs(p[1] - rows[r]) < 34) {
+              rrectFrame(cols[c] - 39, rows[r] - 37, 78, 74, 6, 1);
+            }
+          }
+        }
+        if (t > 0.15) drawCursor(p[0], p[1]);
+      }
+    };
+  })();
+
+  /* ---------- 3. MacPaint "hello" ---------- */
+  function catmull(pts, seg) {
+    var out = [], n = pts.length;
+    function get(i) { return pts[Math.max(0, Math.min(n - 1, i))]; }
+    for (var i = 0; i < n - 1; i++) {
+      var p0 = get(i - 1), p1 = get(i), p2 = get(i + 1), p3 = get(i + 2);
+      for (var j = 0; j < seg; j++) {
+        var t = j / seg, t2 = t * t, t3 = t2 * t;
+        out.push([
+          0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+          0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+        ]);
+      }
+    }
+    out.push([pts[n - 1][0], pts[n - 1][1]]);
+    return out;
+  }
+
+  var HELLO = null;
+  function getHello() {
+    if (HELLO) return HELLO;
+    var raw = [
+      // h : 上挑长环 → 下落到基线 → 拱起
+      [[6, 2], [12, -26], [22, -58], [34, -90], [44, -102], [52, -98], [50, -84], [42, -56], [32, -24], [26, 0], [30, -14], [38, -36], [48, -50], [58, -52], [66, -40], [68, -18], [68, 0]],
+      // e : 小环 + 出锋
+      [[68, 0], [74, -16], [84, -34], [96, -42], [104, -36], [100, -24], [86, -16], [72, -10], [70, -2], [78, 2], [92, 0], [104, -8]],
+      // l
+      [[104, -8], [112, -36], [122, -72], [132, -96], [142, -102], [148, -94], [140, -72], [128, -40], [118, -10], [116, 2], [124, -6], [136, -12]],
+      // l
+      [[136, -12], [144, -40], [154, -74], [164, -96], [174, -102], [180, -94], [172, -72], [160, -40], [150, -10], [148, 2], [156, -6], [168, -12]],
+      // o + 尾锋
+      [[168, -12], [172, -34], [182, -52], [194, -56], [204, -48], [206, -30], [200, -10], [188, 0], [176, -2], [170, -10], [182, -24], [200, -28], [216, -22], [228, -12], [238, -6]]
+    ];
+    var ox = 170, oy = 238, sx = 0.60, sy = 0.62;
+    var pts = [];
+    raw.forEach(function (st, si) {
+      var bp = st.map(function (p) { return [ox + p[0] * sx, oy + p[1] * sy]; });
+      var line2 = catmull(bp, 10);
+      for (var j = si === 0 ? 0 : 1; j < line2.length; j++) pts.push(line2[j]);
+    });
+    var out = [{ x: pts[0][0], y: pts[0][1], s: 0 }];
+    var acc = 0, next = 0.5;
+    for (var i = 1; i < pts.length; i++) {
+      var x0 = pts[i - 1][0], y0 = pts[i - 1][1], x1 = pts[i][0], y1 = pts[i][1];
+      var d = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0));
+      if (d < 1e-6) continue;
+      while (acc + d >= next) {
+        var u = (next - acc) / d;
+        out.push({ x: x0 + (x1 - x0) * u, y: y0 + (y1 - y0) * u, s: next });
+        next += 0.5;
+      }
+      acc += d;
+    }
+    HELLO = { pts: out, total: acc };
+    return HELLO;
+  }
+
+  function helloTip(sDraw) {
+    var H = getHello(), pts = H.pts;
+    if (sDraw <= 0) return { x: pts[0].x, y: pts[0].y };
+    if (sDraw >= H.total) { var l = pts[pts.length - 1]; return { x: l.x, y: l.y }; }
+    var lo = 0, hi = pts.length - 1;
+    while (lo < hi) { var mid = (lo + hi + 1) >> 1; if (pts[mid].s <= sDraw) lo = mid; else hi = mid - 1; }
+    return { x: pts[lo].x, y: pts[lo].y };
+  }
+
+  function toolGlyph(i, bx, by, v) {
+    var cx = bx + 11, cy = by + 11;
+    if (i === 0) { // 虚线选框
+      for (var k = 0; k < 13; k++) {
+        if ((k % 4) < 2) { rect(bx + 4 + k, by + 4, 1, 1, v); rect(bx + 4 + k, by + 17, 1, 1, v); rect(bx + 4, by + 4 + k, 1, 1, v); rect(bx + 17, by + 4 + k, 1, 1, v); }
+      }
+    } else if (i === 1) { // 套索
+      ring(cx, cy - 2, 4.5, 2, v);
+      line(bx + 8, by + 14, bx + 5, by + 17, 2, v);
+    } else if (i === 2) { // 铅笔
+      line(bx + 6, by + 16, bx + 14, by + 8, 2, v);
+      rect(bx + 14, by + 4, 4, 4, v);
+    } else if (i === 3) { // 橡皮
+      line(bx + 6, by + 15, bx + 13, by + 8, 3, v);
+    } else if (i === 4) { // 喷枪
+      var sp = [[0, 0], [-3, -2], [2, -3], [-2, 2], [3, 2], [0, -4], [-4, 1], [4, -1], [0, 4], [-1, -1], [2, 1]];
+      for (var k = 0; k < sp.length; k++) pt(cx + sp[k][0], cy + sp[k][1], v);
+    } else if (i === 5) { // 画笔
+      line(bx + 5, by + 16, bx + 11, by + 10, 3, v);
+      rect(bx + 11, by + 5, 5, 5, v);
+      line(bx + 15, by + 4, bx + 17, by + 6, 1, v);
+    } else if (i === 6) { // 文字
+      text('A', bx + 7, by + 7, 1, v);
+    } else if (i === 7) { // 直线
+      line(bx + 5, by + 16, bx + 16, by + 5, 1, v);
+    } else if (i === 8) { // 矩形
+      frame(bx + 4, by + 5, 14, 12, 1, v);
+    } else if (i === 9) { // 圆角矩形
+      rrectFrame(bx + 4, by + 5, 14, 12, 4, 1, v);
+    } else if (i === 10) { // 油漆桶
+      rrectFill(bx + 7, by + 8, 8, 8, 2, v);
+      line(bx + 6, by + 8, bx + 11, by + 4, 1, v);
+      line(bx + 16, by + 7, bx + 17, by + 10, 1, v);
+    } else if (i === 11) { // 吸管
+      line(bx + 6, by + 16, bx + 14, by + 8, 2, v);
+      disc(bx + 15.5, by + 6, 2.6, v);
+    }
+  }
+
+  var S_PAINT = (function () {
+    var T0 = 2.6, VEL = 104;
+    return {
+      id: 'macpaint', name: 'MacPaint', dur: 15.2, gap: 0.15, roll: 1,
+      cam: function (t) {
+        var H = getHello(), drawEnd = T0 + H.total / VEL;
+        if (t < 1.3) return [108, 76, 0.42];
+        if (t < T0 - 0.25) return kf(t, [[1.3, [108, 76, 0.42]], [2.25, [50, 100, 0.08]], [T0 - 0.25, [50, 100, 0.08]]]);
+        if (t < T0 + 0.15) return kf(t, [[T0 - 0.25, [50, 100, 0.08]], [T0 + 0.15, [226, 196, 0.04]]]);
+        if (t < drawEnd) {
+          // 镜头跟着笔尖走：对前后笔尖位置取平均，避免逐点抖动
+          var a = helloTip(Math.max(0, (t - T0 - 0.30) * VEL));
+          var b = helloTip(Math.min(H.total, (t - T0 + 0.06) * VEL));
+          return [clamp((a.x + b.x) / 2 + 13, 200, 300), clamp((a.y + b.y) / 2 + 6, 168, 250), 0.12];
+        }
+        var e0 = drawEnd, tA = drawEnd + 1.0, tB = Math.min(drawEnd + 4.6, 11.6), tC = 13.4;
+        if (t < tA) return kf(t, [[e0, [244, 204, 0.03]], [tA, [241, 205, 0.0]]]);
+        if (t < tB) return kf(t, [[tA, [241, 205, 0.0]], [tB, [241, 205, 0.0]]]);
+        if (t < tC) return kf(t, [[tB, [241, 205, 0.0]], [tC, [236, 208, 0.34]]]);
+        return kf(t, [[tC, [236, 208, 0.34]], [15.2, [232, 210, 0.48]]]);
+      },
+      draw: function (t) {
+        menuBar([['File', 34], ['Edit', 80], ['Goodies', 126], ['Font', 194], ['FontSize', 236], ['Style', 310]]);
+        for (var i = 0; i < 12; i++) {
+          var bx = 4 + (i % 2) * 23, by = 26 + Math.floor(i / 2) * 23;
+          if (i === 5) { rrectFill(bx, by, 22, 22, 3, 1); toolGlyph(i, bx, by, 0); }
+          else { frame(bx, by, 22, 22, 1); toolGlyph(i, bx, by, 1); }
+        }
+        var pats = ['50', '25', 'dots', 'v', 'h', '75'];
+        for (var i = 0; i < 6; i++) {
+          var qx = 4 + (i % 2) * 23, qy = 172 + Math.floor(i / 2) * 22;
+          pattern(qx + 3, qy + 3, 16, 16, pats[i], 1);
+          frame(qx, qy, 22, 22, 1);
+          if (i === 0) frame(qx + 1, qy + 1, 20, 20, 1);
+        }
+        // 右侧滚动条
+        vScroll(497, 24, 14, 294, 0.15);
+        // 底部滚动条
+        frame(54, 324, 442, 14, 1);
+        for (var i = 0; i < 4; i++) {
+          rect(57 + i, 327 + i, 1, 8 - 2 * i, 1);
+          rect(494 - i, 327 + i, 1, 8 - 2 * i, 1);
+        }
+        pattern(69, 326, 362, 10, 'dots');
+        rect(92, 326, 34, 10, 1);
+
+        // hello 手写
+        var H = getHello();
+        var sDraw = (t - T0) * VEL;
+        if (sDraw > 0) {
+          for (var k = 0; k < H.pts.length; k++) {
+            var p = H.pts[k];
+            if (p.s > sDraw) break;
+            disc(p.x, p.y, 2.05, 1);
+          }
+        }
+        // 光标
+        var cur;
+        if (t < 1.5) cur = cursorTrack(t, [[0, [300, 150]], [1.5, [38, 84]]]);
+        else if (t < T0 - 0.1) { cur = cursorTrack(t, [[1.5, [38, 84]], [T0 - 0.1, [H.pts[0].x, H.pts[0].y]]]); }
+        else { var tip = helloTip(sDraw); cur = [tip.x + 1, tip.y + 1]; }
+        if (t > 0.3) drawCursor(cur[0], cur[1]);
+      }
+    };
+  })();
+
+  /* ---------- 4. MacWrite ---------- */
+  var S_WRITE = (function () {
+    var WX = 36, WY = 40, WW = 440, WH = 272;
+    var LINES = [
+      { s: 'January 24, 1984', x: 84, y: 88, sc: 1 },
+      { s: 'Dear Macintosh,', x: 84, y: 116, sc: 2 },
+      { s: 'This is my first letter written on', x: 84, y: 158, sc: 1 },
+      { s: 'the Macintosh. I can type, edit,', x: 84, y: 174, sc: 1 },
+      { s: 'and print it with ease.', x: 84, y: 190, sc: 1 }
+    ];
+    var TOTAL = 0;
+    LINES.forEach(function (l) { l.start = TOTAL; TOTAL += l.s.length; });
+    var T0 = 1.0, CPS = 12, SEL0 = 11.6, SEL1 = 12.4;
+    var KEYS = [[0, [338, 240]], [9.6, [334, 226]], [11.5, [334, 226]], [12.3, [152, 196]]];
+    return {
+      id: 'macwrite', name: 'MacWrite', dur: 13.9, gap: 0.15, roll: 1,
+      cam: function (t) {
+        return kf(t, [[0, [196, 138, 0.10]], [2.4, [196, 140, 0.12]], [4.2, [202, 150, 0.20]], [8.6, [204, 160, 0.20]], [10.8, [200, 170, 0.24]], [12.2, [166, 180, 0.42]], [13.9, [164, 180, 0.46]]]);
+      },
+      draw: function (t) {
+        menuBar([['File', 34], ['Edit', 80], ['Style', 126], ['Font', 176], ['Format', 224]]);
+        drawWin(WX, WY, WW, WH, 'MacWrite');
+        vScroll(WX + WW - 16, WY + 24, 14, WH - 28, 0.12);
+
+        var typed = Math.max(0, Math.min(TOTAL, Math.floor((t - T0) * CPS)));
+        var caret = null;
+        for (var i = 0; i < LINES.length; i++) {
+          var ln = LINES[i];
+          var n = clamp(typed - ln.start, 0, ln.s.length);
+          if (n > 0) text(ln.s.slice(0, n), ln.x, ln.y, ln.sc);
+          if (!caret && typed <= ln.start + ln.s.length) caret = { x: ln.x + n * 6 * ln.sc, y: ln.y, sc: ln.sc };
+        }
+        // 末尾拖选 "with ease."
+        var last = LINES[LINES.length - 1];
+        if (t >= SEL0) {
+          var u = ease((t - SEL0) / (SEL1 - SEL0));
+          var w = Math.round(measure(last.s, 1) * u);
+          if (w > 1) { rect(last.x, last.y - 1, w, 10, 1); text(last.s, last.x, last.y, 1, 0); }
+        }
+        // 光标（插入符）
+        if (caret && t < SEL0) {
+          var typingNow = typed > 0 && typed < TOTAL;
+          if (typingNow || (t % 1.0) < 0.55) rect(caret.x, caret.y, caret.sc, 8 * caret.sc, 1);
+        }
+        if (t > 0.4) { var p = cursorTrack(t, KEYS); drawCursor(p[0], p[1]); }
+      }
+    };
+  })();
+
+  /* ---------- 5. 控制面板 ---------- */
+  var S_CTRL = (function () {
+    var WX = 84, WY = 46, WW = 352, WH = 238;
+    var TX0 = 216, TX1 = 408, N = 5;
+    var ROWS = [
+      { label: 'Speaker Volume', y: 84, ty: 98 },
+      { label: 'Mouse Speed', y: 126, ty: 140 },
+      { label: 'Key Repeat', y: 168, ty: 182 }
+    ];
+    function KX(v) { return Math.round(TX0 + (v / N) * (TX1 - TX0)); }
+    function vals(t) {
+      var v0 = t < 2.7 ? 2 : t < 5.0 ? 2 + 3 * ease((t - 2.7) / 2.3) : 5;
+      var v1 = t < 6.55 ? 3 : 3 + ease((t - 6.55) / 0.32);
+      var v2 = t < 8.55 ? 4 : t < 10.1 ? 4 - 3 * ease((t - 8.55) / 1.55) : 1;
+      return [v0, v1, v2];
+    }
+    return {
+      id: 'controlpanel', name: '控制面板', dur: 11.4, gap: 0.15, roll: -1,
+      cam: function (t) {
+        // 先看左侧的标签，再依次跟着三根滑块走
+        var vv = vals(t);
+        var kx0 = KX(vv[0]), kx1 = KX(vv[1]), kx2 = KX(vv[2]);
+        if (t < 1.7) return [172, 122, 0.10];
+        if (t < 2.6) return kf(t, [[1.7, [172, 122, 0.10]], [2.6, [kx0 - 18, ROWS[0].ty, 0.16]]]);
+        if (t < 5.0) return [kx0 - 18, ROWS[0].ty, 0.16];
+        if (t < 6.1) return kf(t, [[5.0, [kx0 - 18, ROWS[0].ty, 0.16]], [6.1, [kx1 - 18, ROWS[1].ty, 0.18]]]);
+        if (t < 8.0) return [kx1 - 18, ROWS[1].ty, 0.18];
+        if (t < 8.55) return kf(t, [[8.0, [KX(4) - 18, ROWS[1].ty, 0.18]], [8.55, [kx2 - 18, ROWS[2].ty, 0.20]]]);
+        if (t < 10.1) return [kx2 - 18, ROWS[2].ty, 0.20];
+        return kf(t, [[10.1, [kx2 - 18, ROWS[2].ty, 0.20]], [11.4, [212, 146, 0.05]]]);
+      },
+      draw: function (t) {
+        drawWin(WX, WY, WW, WH, 'Control Panel');
+        var vv = vals(t);
+        for (var i = 0; i < ROWS.length; i++) {
+          var r = ROWS[i];
+          text(r.label, 104, r.y, 1);
+          rect(TX0, r.ty - 1, TX1 - TX0 + 1, 2, 1);
+          for (var k = 0; k <= N; k++) {
+            var tx = Math.round(TX0 + (k / N) * (TX1 - TX0));
+            rect(tx, r.ty - 6, 1, 4, 1);
+          }
+          var kx = KX(vv[i]);
+          rrectFill(kx - 11, r.ty - 5, 23, 11, 5, 1);
+          rect(kx - 3, r.ty - 2, 1, 5, 0);
+          rect(kx, r.ty - 2, 1, 5, 0);
+          rect(kx + 3, r.ty - 2, 1, 5, 0);
+        }
+        text('Drag a slider to change its setting.', 104, 214, 1);
+
+        var pos;
+        if (t < 1.4) pos = cursorTrack(t, [[0, [420, 268]], [1.4, [KX(2), 98]]]);
+        else if (t < 5.0) pos = [KX(vv[0]), 98];
+        else if (t < 6.25) pos = cursorTrack(t, [[5.0, [KX(5), 98]], [6.25, [KX(4), 140]]]);
+        else if (t < 7.3) pos = [KX(vv[1]), 140];
+        else if (t < 8.55) pos = cursorTrack(t, [[7.3, [KX(4), 140]], [8.55, [KX(4), 182]]]);
+        else if (t < 10.1) pos = [KX(vv[2]), 182];
+        else pos = cursorTrack(t, [[10.1, [KX(1), 182]], [11.3, [376, 248]]]);
+        if (t > 0.3) drawCursor(pos[0], pos[1]);
+      }
+    };
+  })();
+
+  /* ---------- 6. 计算器 ---------- */
+  var S_CALC = (function () {
+    var WX = 186, WY = 50, WW = 140, WH = 218;
+    var BX0 = 193, BY0 = 114, BW = 30, BH = 28, BG = 2;
+    var PRESS = [
+      { label: '1', c: 0, r: 3, w: 30, tk: 3.0 },
+      { label: '9', c: 2, r: 1, w: 30, tk: 4.2 },
+      { label: '8', c: 1, r: 1, w: 30, tk: 5.4 },
+      { label: '4', c: 0, r: 2, w: 30, tk: 6.6 }
+    ];
+    var KEYS = [[0, [326, 252]], [2.85, [208, 218]], [4.05, [272, 158]], [5.25, [240, 158]], [6.45, [208, 188]], [8.6, [208, 188]], [9.4, [326, 252]]];
+    function btn(label, c, r, w, pressed) {
+      var x = BX0 + c * (BW + BG), y = BY0 + r * (BH + BG);
+      if (pressed) { rrectFill(x, y, w, BH, 5, 1); textC(label, x + w / 2, y + 10, 1, 0); }
+      else { rrectFrame(x, y, w, BH, 5, 1); textC(label, x + w / 2, y + 10, 1); }
+    }
+    return {
+      id: 'calculator', name: '计算器', dur: 10.6, gap: 0.15, roll: 1,
+      cam: function (t) {
+        return kf(t, [[0, [256, 152, 0.05]], [2.6, [256, 158, 0.02]], [7.0, [256, 158, 0.02]], [8.3, [256, 104, 0.50]], [10.6, [256, 106, 0.56]]]);
+      },
+      draw: function (t) {
+        menuBar([['File', 34], ['Edit', 80], ['View', 126], ['Special', 176]]);
+        drawWin(WX, WY, WW, WH, 'Calculator');
+        rrectFrame(WX + 10, 76, 120, 30, 4, 1);
+        var digits = '';
+        for (var i = 0; i < PRESS.length; i++) if (t >= PRESS[i].tk + 0.04) digits += PRESS[i].label;
+        var shown = digits || '0';
+        text(shown, 308 - measure(shown, 2), 83, 2);
+        btn('C', 0, 0, BW, false); btn('CE', 1, 0, BW, false); btn('%', 2, 0, BW, false); btn('/', 3, 0, BW, false);
+        btn('7', 0, 1, BW, false); btn('8', 1, 1, BW, false); btn('9', 2, 1, BW, false); btn('*', 3, 1, BW, false);
+        btn('4', 0, 2, BW, false); btn('5', 1, 2, BW, false); btn('6', 2, 2, BW, false); btn('-', 3, 2, BW, false);
+        btn('1', 0, 3, BW, false); btn('2', 1, 3, BW, false); btn('3', 2, 3, BW, false); btn('+', 3, 3, BW, false);
+        btn('0', 0, 4, 62, false); btn('.', 2, 4, BW, false); btn('=', 3, 4, BW, false);
+        for (var i = 0; i < PRESS.length; i++) {
+          var p = PRESS[i];
+          if (t >= p.tk - 0.06 && t <= p.tk + 0.24) btn(p.label, p.c, p.r, p.w, true);
+        }
+        if (t > 0.3) { var q = cursorTrack(t, KEYS); drawCursor(q[0], q[1]); }
+      }
+    };
+  })();
+
+  /* ---------- 7. 访达 ---------- */
+  var S_FINDER = (function () {
+    var WX = 50, WY = 88, WW = 304, WH = 214;
+    var FILES = [['System Folder', 'folder'], ['System', 'doc'], ['Finder', 'doc'], ['MacWrite', 'doc'], ['MacPaint', 'doc'], ['Calculator', 'doc']];
+    var MX = 172, MY = 21, MW = 130, MH = 46;
+    var KEYS = [
+      [0, [214, 196]], [2.3, [152, 200]], [2.6, [152, 200]], [3.5, [432, 100]], [4.4, [458, 76]], [4.6, [458, 76]],
+      [5.9, [192, 10]], [6.15, [192, 10]], [7.3, [236, 52]], [8.4, [236, 52]],
+      [9.4, [216, 148]], [10.7, [150, 198]]
+    ];
+    var OPEN_T = 6.15, CLOSE_T = 8.95, HOVER_T = 7.35;
+    return {
+      id: 'finder', name: '访达', dur: 12.4, gap: 0.15, roll: -1,
+      cam: function (t) {
+        return kf(t, [[0, [170, 170, 0.04]], [2.4, [170, 170, 0.05]], [3.5, [440, 92, 0.22]], [4.7, [440, 92, 0.22]],
+          [5.9, [238, 40, 0.08]], [8.8, [238, 40, 0.08]], [10.2, [168, 170, 0.06]], [12.4, [184, 172, 0.14]]]);
+      },
+      draw: function (t) {
+        menuBar([['File', 34], ['Edit', 80], ['View', 126], ['Special', 176]]);
+        // 桌面图标
+        iconHD(450, 66, 1.25);
+        textC('Macintosh', 450, 88, 1);
+        textC('HD', 450, 98, 1);
+        iconTrash(450, 232, 2.2);
+        textC('Trash', 450, 262, 1);
+        // 窗口
+        drawWin(WX, WY, WW, WH, 'Macintosh HD');
+        vScroll(WX + WW - 16, WY + 24, 14, WH - 30, 0.18);
+        var sel = t < 2.5 ? 1 : 4;
+        for (var i = 0; i < FILES.length; i++) {
+          var y = 122 + i * 19;
+          miniIcon(FILES[i][1], 68, y - 2);
+          if (i === sel) {
+            var tw = Math.round(measure(FILES[i][0], 1));
+            rect(88, y - 3, tw + 10, 13, 1);
+            text(FILES[i][0], 92, y, 1, 0);
+          } else {
+            text(FILES[i][0], 92, y, 1);
+          }
+        }
+        // Special 菜单
+        var open = t >= OPEN_T && t < CLOSE_T;
+        if (open) {
+          rect(173, 0, 47, 19, 1);
+          text('Special', 176, 3, 1, 0);
+          frame(MX, MY, MW, MH, 1);
+          text('Empty Trash', MX + 10, MY + 5, 1);
+          rect(MX + 1, MY + 23, MW - 2, 1, 1);
+          var hov = t >= HOVER_T;
+          if (hov) {
+            rect(MX + 2, MY + 26, MW - 4, 17, 1);
+            text('Shut Down...', MX + 10, MY + 29, 1, 0);
+          } else {
+            text('Shut Down...', MX + 10, MY + 29, 1);
+          }
+        }
+        if (t > 0.3) { var p = cursorTrack(t, KEYS); drawCursor(p[0], p[1]); }
+      }
+    };
+  })();
+
+  /* ---------- 8. 关机对话框 ---------- */
+  var S_SHUT = (function () {
+    var KEYS = [[0, [340, 246]], [2.0, [344, 203]]];
+    function button(label, x, y, w, pressed) {
+      if (pressed) { rrectFill(x, y, w, 22, 6, 1); textC(label, x + w / 2, y + 7, 1, 0); }
+      else { rrectFrame(x, y, w, 22, 6, 1); textC(label, x + w / 2, y + 7, 1); }
+    }
+    return {
+      id: 'shutdown', name: '关机', dur: 4.0, gap: 1.2, roll: 1,
+      cam: function (t) {
+        return kf(t, [[0, [256, 152, 0.02]], [1.4, [256, 154, 0.03]], [2.4, [296, 172, 0.06]], [4.0, [306, 176, 0.10]]]);
+      },
+      draw: function (t) {
+        menuBar([['File', 34], ['Edit', 80], ['View', 126], ['Special', 176]]);
+        iconHD(450, 66, 1.25);
+        textC('Macintosh', 450, 88, 1);
+        textC('HD', 450, 98, 1);
+        iconTrash(450, 232, 2.2);
+        textC('Trash', 450, 262, 1);
+        // 对话框
+        rrectFrame(116, 98, 280, 140, 10, 2);
+        iconMac(148, 140, 2.0);
+        text('Are you sure you want to', 188, 114, 1);
+        text('shut down your computer', 188, 130, 1);
+        text('now?', 188, 146, 1);
+        var pressed = t >= 2.2;
+        button('Cancel', 220, 190, 74, false);
+        button('Shut Down', 304, 190, 86, pressed);
+        if (t > 0.3) { var p = cursorTrack(t, KEYS); drawCursor(p[0], p[1]); }
+      }
+    };
+  })();
+
+  var SCENES = { boot: S_BOOT, icongarden: S_GARDEN, macpaint: S_PAINT, macwrite: S_WRITE, controlpanel: S_CTRL, calculator: S_CALC, finder: S_FINDER, shutdown: S_SHUT };
+  var SCENE_ORDER = ['boot', 'icongarden', 'macpaint', 'macwrite', 'controlpanel', 'calculator', 'finder', 'shutdown'];
+
+  /* ============================== 时间线 ============================== */
+
+  var T_IN = 0.55, T_OUT = 0.45;
+  var sceneIdx = 0, sceneT = 0, gapT = 0;
+
+  function resetTimeline() {
+    sceneIdx = state.sceneMode > 0 ? state.sceneMode - 1 : 0;
+    sceneT = 0; gapT = 0;
+  }
+
+  function nextScene() {
+    var cur = SCENES[SCENE_ORDER[sceneIdx]];
+    if (state.sceneMode === 0) sceneIdx = (sceneIdx + 1) % SCENE_ORDER.length;
+    return cur;
+  }
+
+  function advanceScene(dt) {
+    if (gapT > 0) {
+      gapT -= dt;
+      if (gapT > 0) return;
+      var over = -gapT; gapT = 0;
+      if (state.sceneMode === 0) sceneIdx = (sceneIdx + 1) % SCENE_ORDER.length;
+      sceneT = over;
+      return;
+    }
+    sceneT += dt;
+    var sc = SCENES[SCENE_ORDER[sceneIdx]];
+    if (sceneT >= sc.dur) {
+      var over2 = sceneT - sc.dur;
+      gapT = sc.gap - over2;
+      if (gapT <= 0) {
+        var o3 = -gapT; gapT = 0;
+        if (state.sceneMode === 0) sceneIdx = (sceneIdx + 1) % SCENE_ORDER.length;
+        sceneT = o3;
+      }
+    }
+  }
+
+  /* ============================== 渲染器 ============================== */
+
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d', { alpha: false });
+  var cw = 0, ch = 0, dpr = 1;
+
+  var shCan = document.createElement('canvas');
+  var shCtx = shCan.getContext('2d');
+  var shImg = null, accBuf = new Float32Array(1 << 16);
+
+  // 柔盒阴影的 1D 抽样核（bit 空间，抽头间距 0.5 bit）
+  var WP = [0.0351, 0.5828, 1.0, 0.5828, 0.0351];
+
+  // 阴影网格随设备像素密度自适应：SS = 每 bit 的阴影格数，使 1 格 ≈ 2~4.5 设备像素。
+  // 核的抽头（相对瓦片中心 -1…+1 bit）在细网格上做双线性分摊；对整数瓦片坐标而言
+  // 分摊系数恒定，因此每个墨点只需按同一组 (偏移, 权重) 撒点。
+  var SS = 0, shOff = null, shW = null, shMinOff = 0, shMaxOff = 0;
+  function shadowStencil(K) {
+    var want = Math.max(2, Math.min(8, Math.ceil(K / 4.5)));
+    if (want === SS && shOff) return;
+    SS = want;
+    var map = {};
+    for (var d = 0; d < 5; d++) {
+      // d=2 时抽头在瓦片中心（bit 坐标 x+0.5），相对 x*SS 的连续格坐标为：
+      var f = (0.5 + (d - 2) * 0.5) * SS - 0.5;
+      var lo = Math.floor(f), fr = f - lo;
+      map[lo] = (map[lo] || 0) + WP[d] * (1 - fr);
+      map[lo + 1] = (map[lo + 1] || 0) + WP[d] * fr;
+    }
+    var keys = [];
+    for (var kk in map) if (map[kk] > 1e-5) keys.push(Number(kk));
+    keys.sort(function (a, b) { return a - b; });
+    shOff = new Int32Array(keys.length);
+    shW = new Float64Array(keys.length);
+    for (var i = 0; i < keys.length; i++) { shOff[i] = keys[i]; shW[i] = map[keys[i]]; }
+    shMinOff = keys[0]; shMaxOff = keys[keys.length - 1];
+  }
+
+  var TILT = 45 * Math.PI / 180;
+  var CB = Math.cos(TILT), SB = Math.sin(TILT);
+
+  var animT = 0;
+  var dirtyDraw = true;
+
+  // 缓冲区直接按物理设备像素分配：任意 DPI（1.25× / 1.5× / 2× / 3× …）都不做截断。
+  // 位图 512×342 只是「逻辑坐标网格」，所有方块都由 Path2D 矢量矩形经相机矩阵实时光栅化，
+  // 因此方块、文字、图标在任何分辨率与缩放下都是锐利的，不会随 DPI 变糊。
+  var MAX_CANVAS_PIXELS = 7680 * 4320;
+  function pixelRatio(w, h) {
+    var d = window.devicePixelRatio || 1;
+    if (w * d * h * d > MAX_CANVAS_PIXELS) d = Math.sqrt(MAX_CANVAS_PIXELS / (w * h));
+    return d;
+  }
+
+  function ensureSize() {
+    var w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
+    var d2 = pixelRatio(w, h);
+    var nw = Math.max(1, Math.round(w * d2)), nh = Math.max(1, Math.round(h * d2));
+    if (nw !== cw || nh !== ch) {
+      cw = canvas.width = nw; ch = canvas.height = nh; dpr = d2;
+      dirtyDraw = true;
+    }
+  }
+
+  function currentSceneColor(idx, t) {
+    var s = state.scheme;
+    if (s === 0) return hsl2rgb((t * 11 % 360) / 360, 0.86, 0.55);
+    if (s === SCHEMES.length - 1) return hsl2rgb(hash(idx * 37 + 11, 5, 9), 0.86, 0.55);
+    return SCHEMES[s].rgb;
+  }
+
+  function wipeK(x, y, tr, camx, camy) {
+    var u = ((x + 0.5 - camx) * tr.dx + (y + 0.5 - camy) * tr.dy) / 150;
+    var a = 1.25 * tr.s - 0.75;
+    var t = (u - a) / 0.25;
+    if (t <= 0) return 1;
+    if (t >= 1) return 0;
+    return 1 - t * t * (3 - 2 * t);
+  }
+
+  function drawShadow(pxList, bu0, bu1, bv0, bv1, A, B, C, D, ex, ey, tile, K) {
+    var alpha = state.shadow / 100;
+    if (alpha <= 0.004 || pxList.length === 0) return;
+    shadowStencil(K);
+    var i0 = bu0 * SS + shMinOff - 1, i1 = bu1 * SS + shMaxOff + 1;
+    var j0 = bv0 * SS + shMinOff - 1, j1 = bv1 * SS + shMaxOff + 1;
+    var bw = i1 - i0 + 1, bh = j1 - j0 + 1;
+    if (bw <= 0 || bh <= 0 || bw > 4096 || bh > 4096) return;
+    var need = bw * bh;
+    if (accBuf.length < need) accBuf = new Float32Array(need);
+    accBuf.fill(0, 0, need);
+    var nS = shOff.length, offs = shOff, ws = shW;
+    for (var q = 0; q < pxList.length; q += 3) {
+      var bx = pxList[q] * SS - i0, by = pxList[q + 1] * SS - j0, k = pxList[q + 2] * alpha;
+      for (var a = 0; a < nS; a++) {
+        var bi = bx + offs[a];
+        if (bi < 0 || bi >= bw) continue;
+        var wx = ws[a] * k;
+        for (var b = 0; b < nS; b++) {
+          var bj = by + offs[b];
+          if (bj < 0 || bj >= bh) continue;
+          accBuf[bj * bw + bi] += wx * ws[b];
+        }
+      }
+    }
+    if (!shImg || shCan.width !== bw || shCan.height !== bh) {
+      shCan.width = bw; shCan.height = bh;
+      shImg = shCtx.createImageData(bw, bh);
+    }
+    var data = shImg.data;
+    var r8 = Math.round(clamp01(tile[0]) * 255), g8 = Math.round(clamp01(tile[1]) * 255), b8 = Math.round(clamp01(tile[2]) * 255);
+    for (var p = 0, n = 0; p < need; p++, n += 4) {
+      var a2 = accBuf[p];
+      if (a2 <= 0.0035) data[n + 3] = 0;
+      else {
+        data[n] = r8; data[n + 1] = g8; data[n + 2] = b8;
+        data[n + 3] = (a2 > 1 ? 1 : a2) * 255;
+      }
+    }
+    shCtx.putImageData(shImg, 0, 0);
+    // 阴影格距 = 1/SS bit；按当前相机矩阵放大绘制，格距始终 ≈ 2~4.5 设备像素，
+    // 因此高 DPI / 大倍率下阴影也是平滑渐变，不会露出粗像素台阶。
+    var ux0 = i0 / SS, vy0 = j0 / SS;
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.setTransform(A / SS, B / SS, C / SS, D / SS, ex + A * ux0 + C * vy0, ey + B * ux0 + D * vy0);
+    ctx.drawImage(shCan, 0, 0, bw, bh);
+    ctx.restore();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  function drawFrame() {
+    var sc = SCENES[SCENE_ORDER[sceneIdx]];
+
+    // 1) 画 1-bit 位图（复用同一缓冲，绘制器通过闭包直接写 BITS）
+    BITS.fill(0);
+    sc.draw(sceneT);
+
+    // 2) 转场参数
+    var s = 1, dirx = 1;
+    if (gapT > 0) s = 0;
+    else if (sceneT < T_IN) s = sceneT / T_IN;
+    else if (sceneT > sc.dur - T_OUT) { s = 1 - (sceneT - (sc.dur - T_OUT)) / T_OUT; dirx = -1; }
+    s = clamp01(s);
+    var tr = s < 0.999 ? { s: s, dx: dirx, dy: 0 } : null;
+
+    // 3) 颜色
+    var col = currentSceneColor(sceneIdx, animT);
+    var dark = state.darkMode;
+    var f = dark ? 0.3 : 1;
+    var bottom = [col[0] * f, col[1] * f, col[2] * f];
+    var mixW = dark ? 0.09 : 0.26;
+    var top = [bottom[0] + (1 - bottom[0]) * mixW, bottom[1] + (1 - bottom[1]) * mixW, bottom[2] + (1 - bottom[2]) * mixW];
+    var contrast = state.contrast / 100;
+    var tile = [col[0] * f * contrast, col[1] * f * contrast, col[2] * f * contrast];
+
+    // 背景渐变
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    var g = ctx.createLinearGradient(0, 0, 0, ch);
+    g.addColorStop(0, cssRgb(top));
+    g.addColorStop(1, cssRgb(bottom));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+
+    if (tr && tr.s <= 0.001) return;
+
+    // 4) 相机（正交：绕 Z 滚转 a，再绕 X 倾斜 45°）
+    var cam = sc.cam(sceneT);
+    var a = sc.roll * 22.5 * Math.PI / 180;
+    var CA = Math.cos(a), SA = Math.sin(a);
+    var E1x = CA, E1y = -SA, E2x = CB * SA, E2y = CB * CA;
+    var K0 = Math.min(cw / (150 * (Math.abs(E1x) + Math.abs(E2x))), ch / (150 * (Math.abs(E1y) + Math.abs(E2y)))) * (150 / 148);
+    var K = K0 * (1 + 2 * cam[2]) * (state.zoom / 100);
+    var A = K * E1x, B = K * E1y, C = K * E2x, D = K * E2y;
+    var ex = cw / 2 - (A * cam[0] + C * cam[1]);
+    var ey = ch / 2 - (B * cam[0] + D * cam[1]);
+
+    // 5) 可见位图范围（逆变换）
+    var det = A * D - B * C;
+    var u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9;
+    var corners = [[0, 0], [cw, 0], [0, ch], [cw, ch]];
+    for (var i = 0; i < 4; i++) {
+      var dx = corners[i][0] - ex, dy = corners[i][1] - ey;
+      var uu = (D * dx - C * dy) / det, vv = (-B * dx + A * dy) / det;
+      if (uu < u0) u0 = uu; if (uu > u1) u1 = uu;
+      if (vv < v0) v0 = vv; if (vv > v1) v1 = vv;
+    }
+    var bu0 = Math.max(-2, Math.floor(u0 - 1.3)), bu1 = Math.min(SW + 2, Math.ceil(u1 + 1.3));
+    var bv0 = Math.max(-2, Math.floor(v0 - 1.3)), bv1 = Math.min(SH + 2, Math.ceil(v1 + 1.3));
+    if (bu1 <= bu0 || bv1 <= bv0) return;
+
+    // 6) 收集“墨点”像素及其过渡缩放 k
+    var pxList = [];
+    var yStart = Math.max(0, bv0), yEnd = Math.min(SH, bv1);
+    var xStart = Math.max(0, bu0), xEnd = Math.min(SW, bu1);
+    for (var y = yStart; y < yEnd; y++) {
+      var row = y * SW;
+      for (var x = xStart; x < xEnd; x++) {
+        if (!BITS[row + x]) continue;
+        var k = tr ? wipeK(x, y, tr, cam[0], cam[1]) : 1;
+        if (k > 0.015) pxList.push(x, y, k);
+      }
+    }
+    if (pxList.length === 0) return;
+
+    // 7) 阴影（自适应分辨率的柔盒卷积缓冲）
+    drawShadow(pxList, bu0, bu1, bv0, bv1, A, B, C, D, ex, ey, tile, K);
+
+    // 8) 立体像素瓦片
+    var path = new Path2D();
+    for (var q = 0; q < pxList.length; q += 3) {
+      var w = 0.9 * pxList[q + 2];
+      path.rect(pxList[q] + 0.5 - w / 2, pxList[q + 1] + 0.5 - w / 2, w, w);
+    }
+    ctx.setTransform(A, B, C, D, ex, ey);
+    ctx.fillStyle = cssRgb(tile);
+    ctx.fill(path);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+  }
+
+  /* ============================== 主循环 ============================== */
+
+  var paused = false;
+  var lastTick = performance.now();
+  var timeOffset = 0;
+
+  // 注意：绘制原语里已有同名 frame(x,y,w,h,t,v)，主循环必须换个名字，否则会覆盖绘制函数
+  function tick(now) {
+    requestAnimationFrame(tick);
+    ensureSize();
+    if (paused) {
+      if (dirtyDraw) { drawFrame(); dirtyDraw = false; }
+      lastTick = now;
+      return;
+    }
+    var dt = (now - lastTick) / 1000;
+    if (dt < 1 / 31) return;
+    if (dt > 0.25) dt = 0.25;
+    lastTick = now;
+    var sp = state.speed / 100;
+    animT += dt * sp;
+    advanceScene(dt * sp);
+    drawFrame();
+    dirtyDraw = false;
+  }
+
+  /* ============================== 属性与桥接 ============================== */
+
+  function setProp(name, value) {
+    if (Object.prototype.hasOwnProperty.call(LIMITS, name)) {
+      var v = Number(value);
+      if (!isFinite(v)) return;
+      v = clamp(v, LIMITS[name][0], LIMITS[name][1]);
+      if (name === 'sceneMode' || name === 'scheme') v = Math.round(v);
+      state[name] = v;
+      if (name === 'sceneMode') { resetTimeline(); applyTimeOffset(); }
+      dirtyDraw = true;
+      syncPanel(name);
+    } else if (BOOL_KEYS.indexOf(name) !== -1) {
+      state[name] = !!value;
+      dirtyDraw = true;
+      syncPanel(name);
+    }
+  }
+
+  window.livelyPropertyListener = function (name, val) { setProp(name, val); };
+
+  window.livelyWallpaperPlaybackChanged = function (data) {
+    try {
+      var obj = JSON.parse(data);
+      paused = !!obj.IsPaused;
+      if (!paused) lastTick = performance.now();
+    } catch (e) { /* ignore */ }
+  };
+
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) lastTick = performance.now();
+  });
+
+  /* ============================== 浏览器预览面板 ============================== */
+
+  var isLively = !!(window.chrome && window.chrome.webview);
+  var params = new URLSearchParams(location.search);
+  var showPanel = params.has('ui') || (!isLively && !params.has('clean'));
+
+  var CONTROLS = [
+    { key: 'sceneMode', type: 'select', label: '场景', options: SCENE_NAMES },
+    { key: 'scheme', type: 'select', label: '配色', options: SCHEMES.map(function (p) { return p.name; }) },
+    { key: 'darkMode', type: 'check', label: '深色外观' },
+    { key: 'contrast', type: 'range', label: '方块对比度', suffix: '%' },
+    { key: 'shadow', type: 'range', label: '阴影强度', suffix: '%' },
+    { key: 'zoom', type: 'range', label: '放大倍率', suffix: '%' },
+    { key: 'speed', type: 'range', label: '速度', suffix: '%', step: 5 }
+  ];
+
+  function formatValue(key, v) {
+    var c = CONTROLS.filter(function (x) { return x.key === key; })[0];
+    return c && c.suffix ? v + c.suffix : String(v);
+  }
+
+  function buildPanel() {
+    var panel = document.getElementById('panel');
+    if (!showPanel) { panel.hidden = true; return; }
+    panel.hidden = false;
+
+    var head = document.createElement('div');
+    head.className = 'p-head';
+    head.innerHTML = '<span class="p-dot"></span><span class="p-title">Macintosh · 经典像素</span>';
+    panel.appendChild(head);
+
+    var sub = document.createElement('div');
+    sub.className = 'p-sub';
+    sub.textContent = '浏览器预览面板。装进 Lively 后，请在壁纸右键 → Customise 里调整同样的参数。';
+    panel.appendChild(sub);
+
+    CONTROLS.forEach(function (c) {
+      if (c.type === 'range') {
+        var box = document.createElement('div');
+        box.className = 'ctrl';
+        var top = document.createElement('div');
+        top.className = 'ctrl-top';
+        var k = document.createElement('span');
+        k.className = 'k'; k.textContent = c.label;
+        var v = document.createElement('span');
+        v.className = 'v'; v.dataset.v = c.key;
+        v.textContent = formatValue(c.key, state[c.key]);
+        top.appendChild(k); top.appendChild(v);
+        var input = document.createElement('input');
+        input.type = 'range';
+        input.min = LIMITS[c.key][0]; input.max = LIMITS[c.key][1];
+        input.step = c.step || 1; input.value = state[c.key];
+        input.dataset.k = c.key;
+        input.addEventListener('input', function () { setProp(c.key, input.value); });
+        box.appendChild(top); box.appendChild(input);
+        panel.appendChild(box);
+      } else if (c.type === 'select') {
+        var box2 = document.createElement('div');
+        box2.className = 'ctrl';
+        var top2 = document.createElement('div');
+        top2.className = 'ctrl-top';
+        var k2 = document.createElement('span');
+        k2.className = 'k'; k2.textContent = c.label;
+        top2.appendChild(k2);
+        var sel = document.createElement('select');
+        sel.dataset.k = c.key;
+        c.options.forEach(function (name, idx) {
+          var o = document.createElement('option');
+          o.value = idx; o.textContent = name;
+          sel.appendChild(o);
+        });
+        sel.value = state[c.key];
+        sel.addEventListener('change', function () { setProp(c.key, sel.selectedIndex); });
+        box2.appendChild(top2); box2.appendChild(sel);
+        panel.appendChild(box2);
+      } else if (c.type === 'check') {
+        var lab = document.createElement('label');
+        lab.className = 'chk';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = !!state[c.key];
+        cb.dataset.k = c.key;
+        cb.addEventListener('change', function () { setProp(c.key, cb.checked); });
+        var sp = document.createElement('span');
+        sp.textContent = c.label;
+        lab.appendChild(cb); lab.appendChild(sp);
+        panel.appendChild(lab);
+      }
+    });
+
+    var foot = document.createElement('div');
+    foot.className = 'p-foot';
+    foot.textContent = '按 H 隐藏 / 显示面板';
+    panel.appendChild(foot);
+  }
+
+  function syncPanel(changedKey) {
+    if (!showPanel) return;
+    var el = document.querySelector('#panel [data-k="' + changedKey + '"]');
+    if (el) {
+      if (el.type === 'checkbox') el.checked = !!state[changedKey];
+      else if (el.tagName === 'SELECT') el.value = String(state[changedKey]);
+      else el.value = state[changedKey];
+    }
+    var out = document.querySelector('#panel [data-v="' + changedKey + '"]');
+    if (out) out.textContent = formatValue(changedKey, state[changedKey]);
+  }
+
+  /* ============================== 初始化 ============================== */
+
+  var urlT = null;
+
+  function applyTimeOffset() {
+    gapT = 0;
+    sceneT = urlT !== null ? urlT : 0;
+  }
+
+  function readUrlParams() {
+    if (params.has('t')) { var tv = parseFloat(params.get('t')); if (isFinite(tv)) urlT = tv; }
+    if (params.has('scene')) {
+      var sid = params.get('scene');
+      var ix = SCENE_ORDER.indexOf(sid);
+      if (ix >= 0) { state.sceneMode = ix + 1; }
+      else { var nm = parseInt(sid, 10); if (isFinite(nm)) setProp('sceneMode', nm); }
+    }
+    if (params.has('scheme')) setProp('scheme', params.get('scheme'));
+    if (params.has('dark')) setProp('darkMode', params.get('dark') !== '0');
+    if (params.has('contrast')) setProp('contrast', params.get('contrast'));
+    if (params.has('shadow')) setProp('shadow', params.get('shadow'));
+    if (params.has('zoom')) setProp('zoom', params.get('zoom'));
+    if (params.has('speed')) setProp('speed', params.get('speed'));
+  }
+
+  readUrlParams();
+  resetTimeline();
+  applyTimeOffset();
+  ensureSize();
+  buildPanel();
+
+  window.addEventListener('resize', ensureSize);
+  window.addEventListener('keydown', function (e) {
+    if ((e.key === 'h' || e.key === 'H') && showPanel) {
+      var panel = document.getElementById('panel');
+      panel.hidden = !panel.hidden;
+    }
+  });
+
+  drawFrame();
+  dirtyDraw = false;
+  lastTick = performance.now();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

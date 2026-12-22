@@ -1,0 +1,70 @@
+{
+  "gridCount": {
+    "type": "slider",
+    "text": "网格密度（长边格数）",
+    "help": "长边上的格子数量，越大越细密",
+    "value": 64,
+    "min": 16,
+    "max": 128,
+    "step": 1
+  },
+  "cellGap": {
+    "type": "slider",
+    "text": "格子间距 (%)",
+    "help": "格子之间的空隙比例，0 为无缝拼接",
+    "value": 18,
+    "min": 0,
+    "max": 50,
+    "step": 1
+  },
+  "cornerRound": {
+    "type": "slider",
+    "text": "圆角",
+    "help": "0 为直角像素块，50 为正圆点",
+    "value": 20,
+    "min": 0,
+    "max": 50,
+    "step": 1
+  },
+  "speed": {
+    "type": "slider",
+    "text": "流动速度 (%)",
+    "help": "极光带流动的速度，0 为静止画面",
+    "value": 100,
+    "min": 0,
+    "max": 300,
+    "step": 5
+  },
+  "brightness": {
+    "type": "slider",
+    "text": "亮度 (%)",
+    "help": "整体发光强度",
+    "value": 100,
+    "min": 40,
+    "max": 160,
+    "step": 1
+  },
+  "palette": {
+    "type": "dropdown",
+    "text": "配色",
+    "help": "切换极光、暮色、樱、星云、墨玉五套配色",
+    "value": 0,
+    "items": [
+      "极光",
+      "暮色",
+      "樱",
+      "星云",
+      "墨玉"
+    ]
+  },
+  "dither": {
+    "type": "checkbox",
+    "text": "像素抖动（复古 Bayer 4×4 有序抖动）",
+    "value": false
+  },
+  "vignette": {
+    "type": "checkbox",
+    "text": "暗角",
+    "value": true
+  }
+}

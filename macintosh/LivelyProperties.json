@@ -1,0 +1,79 @@
+{
+  "sceneMode": {
+    "type": "dropdown",
+    "text": "场景",
+    "help": "自动轮播全部场景，或固定在某个经典 Macintosh 画面",
+    "value": 0,
+    "items": [
+      "自动轮播",
+      "开机画面",
+      "图标花园",
+      "MacPaint",
+      "MacWrite",
+      "控制面板",
+      "计算器",
+      "访达",
+      "关机"
+    ]
+  },
+  "scheme": {
+    "type": "dropdown",
+    "text": "配色",
+    "help": "像素块与背景的颜色，对应系统设置里的强调色 / 深浅外观",
+    "value": 0,
+    "items": [
+      "光谱",
+      "强调色",
+      "蓝",
+      "红",
+      "紫",
+      "黄",
+      "深灰",
+      "灰",
+      "绿",
+      "橙",
+      "随机"
+    ]
+  },
+  "darkMode": {
+    "type": "checkbox",
+    "text": "深色外观",
+    "value": false
+  },
+  "contrast": {
+    "type": "slider",
+    "text": "方块对比度 (%)",
+    "help": "墨点方块相对背景的深浅；Light 外观越大越像 1-bit 黑墨",
+    "value": 20,
+    "min": 10,
+    "max": 70,
+    "step": 1
+  },
+  "shadow": {
+    "type": "slider",
+    "text": "阴影强度 (%)",
+    "help": "每个方块下方柔和投影的不透明度，0 为关闭",
+    "value": 38,
+    "min": 0,
+    "max": 80,
+    "step": 1
+  },
+  "zoom": {
+    "type": "slider",
+    "text": "放大倍率 (%)",
+    "help": "整体放大或缩小画面",
+    "value": 100,
+    "min": 75,
+    "max": 130,
+    "step": 1
+  },
+  "speed": {
+    "type": "slider",
+    "text": "速度 (%)",
+    "help": "镜头移动与场景播放的速度",
+    "value": 100,
+    "min": 25,
+    "max": 300,
+    "step": 5
+  }
+}

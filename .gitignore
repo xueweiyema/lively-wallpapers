@@ -1,0 +1,13 @@
+# 开发临时文件
+.preview/
+.research/
+
+# Python
+__pycache__/
+*.pyc
+
+# 编辑器 / 工作区
+.workbuddy/
+*.miora
+.DS_Store
+Thumbs.db
