@@ -11,3 +11,6 @@ __pycache__/
 *.miora
 .DS_Store
 Thumbs.db
+
+# 本地分享/发布素材（海报、动图副本）
+share/
