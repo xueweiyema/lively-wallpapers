@@ -16,6 +16,34 @@
       "关机"
     ]
   },
+  "motionMode": {
+    "type": "dropdown",
+    "text": "播放方式",
+    "help": "「桌面静止」仿 macOS：平时定格在一幅画面上，离开/锁屏时在后台轮播，回到桌面时先动一下再定格（Windows 锁屏界面本身不能显示 Lively 壁纸，解锁后才会看到这「动一下」）",
+    "value": 1,
+    "items": [
+      "连续轮播",
+      "桌面静止（仿 macOS）"
+    ]
+  },
+  "wakeSec": {
+    "type": "slider",
+    "text": "唤醒动画时长 (秒)",
+    "help": "回到桌面时「动一下」持续多久再定格，仅桌面静止模式有效",
+    "value": 3,
+    "min": 1.5,
+    "max": 6,
+    "step": 0.5
+  },
+  "idleSec": {
+    "type": "slider",
+    "text": "离开后开始轮播 (秒)",
+    "help": "无鼠标键盘操作多久后恢复连续轮播（模拟 macOS 锁屏/屏保时在动），仅桌面静止模式有效",
+    "value": 60,
+    "min": 10,
+    "max": 600,
+    "step": 5
+  },
   "scheme": {
     "type": "dropdown",
     "text": "配色",

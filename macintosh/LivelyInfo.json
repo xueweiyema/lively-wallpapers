@@ -3,7 +3,7 @@
   "Title": "Macintosh 经典像素",
   "Thumbnail": "thumbnail.png",
   "Preview": "preview.gif",
-  "Desc": "仿 macOS「Macintosh」动态壁纸：512×342 的 1-bit 位图在倾斜的立体像素块上巡游，开机笑脸、MacPaint 手写 hello、MacWrite、控制面板、计算器与关机对话框轮番登场。",
+  "Desc": "仿 macOS「Macintosh」动态壁纸：512×342 的 1-bit 位图在倾斜的立体像素块上巡游，开机笑脸、MacPaint 手写 hello、MacWrite、控制面板、计算器与关机对话框轮番登场。默认「桌面静止」仿 macOS：离开时轮播、回到桌面先动一下再定格。",
   "Author": "xueweiyema",
   "License": "MIT",
   "Contact": "https://github.com/xueweiyema",

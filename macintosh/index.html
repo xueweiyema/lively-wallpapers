@@ -9,6 +9,7 @@
   #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
   #panel {
     position: fixed; left: 18px; top: 18px; width: 248px;
+    max-height: calc(100vh - 36px); overflow-y: auto;
     padding: 14px 16px 12px; border-radius: 14px;
     background: rgba(9, 13, 21, .72);
     -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
@@ -68,9 +69,13 @@
   ];
 
   var SCENE_NAMES = ['自动轮播', '开机画面', '图标花园', 'MacPaint', 'MacWrite', '控制面板', '计算器', '访达', '关机'];
+  var MOTION_NAMES = ['连续轮播', '桌面静止（仿 macOS）'];
 
   var state = {
     sceneMode: 0,      // 0 自动，1..8 指定场景
+    motionMode: 1,     // 0 连续轮播，1 桌面静止（离开/锁屏时轮播，回到桌面时动一下再定格）
+    wakeSec: 3,        // 回到桌面时“动一下”的时长（秒）
+    idleSec: 60,       // 无操作多久后恢复轮播（秒）
     scheme: 0,         // 配色索引
     darkMode: false,   // 深色外观
     contrast: 20,      // 方块对比度（%），20 = 桌面壁纸默认
@@ -80,6 +85,9 @@
   };
   var LIMITS = {
     sceneMode: [0, SCENE_NAMES.length - 1],
+    motionMode: [0, MOTION_NAMES.length - 1],
+    wakeSec: [1.5, 6],
+    idleSec: [10, 600],
     scheme: [0, SCHEMES.length - 1],
     contrast: [10, 70],
     shadow: [0, 80],
@@ -610,7 +618,7 @@
 
   /* ---------- 1. 开机画面 ---------- */
   var S_BOOT = {
-    id: 'boot', name: '开机画面', dur: 9.2, gap: 0.15, roll: 1,
+    id: 'boot', name: '开机画面', dur: 9.2, gap: 0.15, roll: 1, rest: 6.4,
     cam: function (t) {
       return kf(t, [[0, [256, 122, 0.44]], [2.5, [256, 124, 0.48]], [3.9, [256, 183, 0.05]], [6.9, [256, 184, 0.06]], [9.2, [252, 186, 0.15]]]);
     },
@@ -636,7 +644,7 @@
     var last = visits[visits.length - 1];
     cs.push([12.3, [clamp(last[0] + 10, 84, 428), clamp(last[1] + 8, 82, 260), 0.44]]);
     return {
-      id: 'icongarden', name: '图标花园', dur: 12.8, gap: 0.15, roll: -1,
+      id: 'icongarden', name: '图标花园', dur: 12.8, gap: 0.15, roll: -1, rest: 6.5,
       cam: function (t) { return kf(t, cs); },
       draw: function (t) {
         for (var r = 0; r < 4; r++) {
@@ -765,7 +773,7 @@
   var S_PAINT = (function () {
     var T0 = 2.6, VEL = 104;
     return {
-      id: 'macpaint', name: 'MacPaint', dur: 15.2, gap: 0.15, roll: 1,
+      id: 'macpaint', name: 'MacPaint', dur: 15.2, gap: 0.15, roll: 1, rest: 11.2,
       cam: function (t) {
         var H = getHello(), drawEnd = T0 + H.total / VEL;
         if (t < 1.3) return [108, 76, 0.42];
@@ -843,7 +851,7 @@
     var T0 = 1.0, CPS = 12, SEL0 = 11.6, SEL1 = 12.4;
     var KEYS = [[0, [338, 240]], [9.6, [334, 226]], [11.5, [334, 226]], [12.3, [152, 196]]];
     return {
-      id: 'macwrite', name: 'MacWrite', dur: 13.9, gap: 0.15, roll: 1,
+      id: 'macwrite', name: 'MacWrite', dur: 13.9, gap: 0.15, roll: 1, rest: 12.9,
       cam: function (t) {
         return kf(t, [[0, [196, 138, 0.10]], [2.4, [196, 140, 0.12]], [4.2, [202, 150, 0.20]], [8.6, [204, 160, 0.20]], [10.8, [200, 170, 0.24]], [12.2, [166, 180, 0.42]], [13.9, [164, 180, 0.46]]]);
       },
@@ -894,7 +902,7 @@
       return [v0, v1, v2];
     }
     return {
-      id: 'controlpanel', name: '控制面板', dur: 11.4, gap: 0.15, roll: -1,
+      id: 'controlpanel', name: '控制面板', dur: 11.4, gap: 0.15, roll: -1, rest: 10.85,
       cam: function (t) {
         // 先看左侧的标签，再依次跟着三根滑块走
         var vv = vals(t);
@@ -957,7 +965,7 @@
       else { rrectFrame(x, y, w, BH, 5, 1); textC(label, x + w / 2, y + 10, 1); }
     }
     return {
-      id: 'calculator', name: '计算器', dur: 10.6, gap: 0.15, roll: 1,
+      id: 'calculator', name: '计算器', dur: 10.6, gap: 0.15, roll: 1, rest: 8.4,
       cam: function (t) {
         return kf(t, [[0, [256, 152, 0.05]], [2.6, [256, 158, 0.02]], [7.0, [256, 158, 0.02]], [8.3, [256, 104, 0.50]], [10.6, [256, 106, 0.56]]]);
       },
@@ -995,7 +1003,7 @@
     ];
     var OPEN_T = 6.15, CLOSE_T = 8.95, HOVER_T = 7.35;
     return {
-      id: 'finder', name: '访达', dur: 12.4, gap: 0.15, roll: -1,
+      id: 'finder', name: '访达', dur: 12.4, gap: 0.15, roll: -1, rest: 8.5,
       cam: function (t) {
         return kf(t, [[0, [170, 170, 0.04]], [2.4, [170, 170, 0.05]], [3.5, [440, 92, 0.22]], [4.7, [440, 92, 0.22]],
           [5.9, [238, 40, 0.08]], [8.8, [238, 40, 0.08]], [10.2, [168, 170, 0.06]], [12.4, [184, 172, 0.14]]]);
@@ -1052,7 +1060,7 @@
       else { rrectFrame(x, y, w, 22, 6, 1); textC(label, x + w / 2, y + 7, 1); }
     }
     return {
-      id: 'shutdown', name: '关机', dur: 4.0, gap: 1.2, roll: 1,
+      id: 'shutdown', name: '关机', dur: 4.0, gap: 1.2, roll: 1, rest: 3.3,
       cam: function (t) {
         return kf(t, [[0, [256, 152, 0.02]], [1.4, [256, 154, 0.03]], [2.4, [296, 172, 0.06]], [4.0, [306, 176, 0.10]]]);
       },
@@ -1085,9 +1093,65 @@
   var T_IN = 0.55, T_OUT = 0.45;
   var sceneIdx = 0, sceneT = 0, gapT = 0;
 
+  // 「桌面静止（仿 macOS）」状态：
+  //   stillFrozen  静止定格在场景的 rest 时刻（不重绘）
+  //   stillWaking  正在“动一下”：从 rest-wakeSec 播到 rest，配一次瓦片擦除入场
+  //   stillRoam    离开/锁屏后连续轮播；一旦有活动就回到 waking→frozen
+  var stillFrozen = true, stillWaking = false, stillRoam = false;
+  var wakeRest = 6.4, wipeP = -1, lastActivity = 0;
+
   function resetTimeline() {
     sceneIdx = state.sceneMode > 0 ? state.sceneMode - 1 : 0;
-    sceneT = 0; gapT = 0;
+    gapT = 0;
+    stillRoam = false;
+    stillWaking = false;
+    wipeP = -1;
+    if (state.motionMode === 1) {
+      stillFrozen = true;
+      sceneT = SCENES[SCENE_ORDER[sceneIdx]].rest;
+    } else {
+      stillFrozen = false;
+      sceneT = 0;
+    }
+  }
+
+  // 进入“动一下”：定格 → 从 rest - wakeSec 开始播到 rest
+  // next=true 时切到下一个场景（自动模式），false 时停在当前/首个场景（开场用）
+  function startWake(next) {
+    if (state.motionMode !== 1) return;
+    if (state.sceneMode > 0) sceneIdx = state.sceneMode - 1;
+    else if (next) sceneIdx = (sceneIdx + 1) % SCENE_ORDER.length;
+    else if (sceneIdx < 0) sceneIdx = 0;
+    var sc = SCENES[SCENE_ORDER[sceneIdx]];
+    wakeRest = sc.rest;
+    sceneT = Math.max(0, wakeRest - Math.max(0.6, state.wakeSec));
+    gapT = 0;
+    wipeP = 0;
+    stillWaking = true;
+    stillFrozen = false;
+    stillRoam = false;
+    lastActivity = performance.now();
+    dirtyDraw = true;
+  }
+
+  // 离开终端（锁屏 / 全屏遮挡 / 长时间无操作）→ 回到连续轮播
+  function enterRoam() {
+    if (state.motionMode !== 1) return;
+    stillRoam = true;
+    stillWaking = false;
+    stillFrozen = false;
+    wipeP = -1;
+    gapT = 0;
+    if (state.sceneMode === 0) {
+      var r = SCENES[SCENE_ORDER[sceneIdx]].rest;
+      if (sceneT < r) sceneT = r;
+    }
+    dirtyDraw = true;
+  }
+
+  function markActivity() {
+    lastActivity = performance.now();
+    if (state.motionMode === 1 && stillRoam) startWake(true);
   }
 
   function nextScene() {
@@ -1256,9 +1320,10 @@
     BITS.fill(0);
     sc.draw(sceneT);
 
-    // 2) 转场参数
+    // 2) 转场参数（wipeP ∈ [0,1] 为“唤醒”时的瓦片擦除入场进度）
     var s = 1, dirx = 1;
-    if (gapT > 0) s = 0;
+    if (wipeP >= 0) s = wipeP;
+    else if (gapT > 0) s = 0;
     else if (sceneT < T_IN) s = sceneT / T_IN;
     else if (sceneT > sc.dur - T_OUT) { s = 1 - (sceneT - (sc.dur - T_OUT)) / T_OUT; dirx = -1; }
     s = clamp01(s);
@@ -1290,6 +1355,23 @@
     var CA = Math.cos(a), SA = Math.sin(a);
     var E1x = CA, E1y = -SA, E2x = CB * SA, E2y = CB * CA;
     var K0 = Math.min(cw / (150 * (Math.abs(E1x) + Math.abs(E2x))), ch / (150 * (Math.abs(E1y) + Math.abs(E2y)))) * (150 / 148);
+
+    // 「桌面静止」：定格画面把整个 512×342 的经典 Mac 屏幕完整收进视野；
+    // 唤醒动画的最后 1.5s 平滑拉远到同一构图，然后定格。
+    if (state.motionMode === 1 && (stillWaking || stillFrozen)) {
+      var wu = 1;
+      if (stillWaking) {
+        var wv = (sceneT - (wakeRest - 1.5)) / 1.5;
+        wu = wv <= 0 ? 0 : wv >= 1 ? 1 : wv * wv * (3 - 2 * wv);
+      }
+      if (wu > 0) {
+        // 倾斜投影下 512×342 画面的包围盒约 566×419 bit，再留 10% 边距
+        var fRest = Math.min(cw / (K0 * 566 * 1.1), ch / (K0 * 419 * 1.1));
+        var rz = (fRest - 1) / 2;
+        cam = [cam[0] + (256 - cam[0]) * wu, cam[1] + (171 - cam[1]) * wu, cam[2] + (rz - cam[2]) * wu];
+      }
+    }
+
     var K = K0 * (1 + 2 * cam[2]) * (state.zoom / 100);
     var A = K * E1x, B = K * E1y, C = K * E2x, D = K * E2y;
     var ex = cw / 2 - (A * cam[0] + C * cam[1]);
@@ -1344,6 +1426,33 @@
   var lastTick = performance.now();
   var timeOffset = 0;
 
+  function stepStill(now, dt) {
+    var sp = state.speed / 100;
+    if (stillWaking) {
+      animT += dt * sp;
+      sceneT += dt * sp;
+      wipeP = Math.min(1, wipeP + dt * sp / T_IN);
+      if (sceneT >= wakeRest - 0.0005) {
+        sceneT = wakeRest;
+        stillWaking = false;
+        stillFrozen = true;
+        wipeP = -1;
+      }
+      drawFrame();
+      dirtyDraw = false;
+      return;
+    }
+    if (!stillRoam && now - lastActivity > state.idleSec * 1000) enterRoam();
+    if (stillRoam) {
+      animT += dt * sp;
+      advanceScene(dt * sp);
+      drawFrame();
+      dirtyDraw = false;
+      return;
+    }
+    if (dirtyDraw) { drawFrame(); dirtyDraw = false; }
+  }
+
   // 注意：绘制原语里已有同名 frame(x,y,w,h,t,v)，主循环必须换个名字，否则会覆盖绘制函数
   function tick(now) {
     requestAnimationFrame(tick);
@@ -1353,9 +1462,27 @@
       lastTick = now;
       return;
     }
-    var dt = (now - lastTick) / 1000;
-    if (dt < 1 / 31) return;
-    if (dt > 0.25) dt = 0.25;
+    var rawDt = (now - lastTick) / 1000;
+    if (state.motionMode === 1) {
+      // 长时间没有帧（锁屏、休眠、被挂起）→ 当作回到桌面：动一下
+      if (rawDt > 2.5 && !stillWaking) {
+        lastActivity = now;
+        startWake(true);
+      }
+      // 静止定格时，属性或尺寸一变就立即重画一帧，不等帧间隔
+      if (!stillWaking && dirtyDraw) {
+        lastTick = now;
+        drawFrame();
+        dirtyDraw = false;
+        return;
+      }
+      if (rawDt < 1 / 31) return;
+      lastTick = now;
+      stepStill(now, Math.min(rawDt, 0.1));
+      return;
+    }
+    if (rawDt < 1 / 31) return;
+    var dt = rawDt > 0.25 ? 0.25 : rawDt;
     lastTick = now;
     var sp = state.speed / 100;
     animT += dt * sp;
@@ -1371,9 +1498,11 @@
       var v = Number(value);
       if (!isFinite(v)) return;
       v = clamp(v, LIMITS[name][0], LIMITS[name][1]);
-      if (name === 'sceneMode' || name === 'scheme') v = Math.round(v);
+      if (name === 'sceneMode' || name === 'scheme' || name === 'motionMode') v = Math.round(v);
       state[name] = v;
       if (name === 'sceneMode') { resetTimeline(); applyTimeOffset(); }
+      if (name === 'motionMode') { lastActivity = performance.now(); resetTimeline(); dirtyDraw = true; }
+      if (name === 'wakeSec' && stillWaking) { /* 下一次唤醒生效 */ }
       dirtyDraw = true;
       syncPanel(name);
     } else if (BOOL_KEYS.indexOf(name) !== -1) {
@@ -1388,13 +1517,30 @@
   window.livelyWallpaperPlaybackChanged = function (data) {
     try {
       var obj = JSON.parse(data);
+      var was = paused;
       paused = !!obj.IsPaused;
-      if (!paused) lastTick = performance.now();
+      if (paused) {
+        // 被全屏应用遮挡 / Lively 暂停：相当于“离开桌面”，切回连续轮播
+        if (state.motionMode === 1 && !stillWaking) enterRoam();
+      } else {
+        lastTick = performance.now();
+        if (was && state.motionMode === 1 && !stillWaking) {
+          lastActivity = performance.now();
+          startWake(true);
+        }
+      }
     } catch (e) { /* ignore */ }
   };
 
   document.addEventListener('visibilitychange', function () {
-    if (!document.hidden) lastTick = performance.now();
+    if (!document.hidden) {
+      lastTick = performance.now();
+      if (state.motionMode === 1 && !stillWaking) startWake(true);
+    }
+  });
+
+  ['pointermove', 'pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(function (ev) {
+    window.addEventListener(ev, markActivity, { passive: true });
   });
 
   /* ============================== 浏览器预览面板 ============================== */
@@ -1405,6 +1551,9 @@
 
   var CONTROLS = [
     { key: 'sceneMode', type: 'select', label: '场景', options: SCENE_NAMES },
+    { key: 'motionMode', type: 'select', label: '播放方式', options: MOTION_NAMES },
+    { key: 'wakeSec', type: 'range', label: '唤醒动画时长', suffix: 's', step: 0.5 },
+    { key: 'idleSec', type: 'range', label: '离开后开始轮播', suffix: 's', step: 5 },
     { key: 'scheme', type: 'select', label: '配色', options: SCHEMES.map(function (p) { return p.name; }) },
     { key: 'darkMode', type: 'check', label: '深色外观' },
     { key: 'contrast', type: 'range', label: '方块对比度', suffix: '%' },
@@ -1510,11 +1659,17 @@
 
   function applyTimeOffset() {
     gapT = 0;
+    if (state.motionMode === 1) return;
     sceneT = urlT !== null ? urlT : 0;
   }
 
   function readUrlParams() {
     if (params.has('t')) { var tv = parseFloat(params.get('t')); if (isFinite(tv)) urlT = tv; }
+    // 带 t= 的调试地址默认按连续时间线播放，方便定格取帧
+    if (params.has('motion')) setProp('motionMode', params.get('motion'));
+    else if (urlT !== null) state.motionMode = 0;
+    if (params.has('wake')) setProp('wakeSec', params.get('wake'));
+    if (params.has('idle')) setProp('idleSec', params.get('idle'));
     if (params.has('scene')) {
       var sid = params.get('scene');
       var ix = SCENE_ORDER.indexOf(sid);
@@ -1534,6 +1689,15 @@
   applyTimeOffset();
   ensureSize();
   buildPanel();
+
+  if (state.motionMode === 1) {
+    // 开场先播一段“醒来”动画（开机画面后半段），然后定格在 Welcome 画面
+    sceneIdx = 0;
+    stillFrozen = true;
+    stillWaking = false;
+    startWake(false);
+  }
+  lastActivity = performance.now();
 
   window.addEventListener('resize', ensureSize);
   window.addEventListener('keydown', function (e) {
