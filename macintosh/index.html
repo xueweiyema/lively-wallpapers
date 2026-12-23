@@ -69,13 +69,14 @@
   ];
 
   var SCENE_NAMES = ['自动轮播', '开机画面', '图标花园', 'MacPaint', 'MacWrite', '控制面板', '计算器', '访达', '关机'];
-  var MOTION_NAMES = ['连续轮播', '桌面静止（仿 macOS）'];
+  var MOTION_NAMES = ['连续轮播', '桌面静止（仿 macOS）', '进场动一下后静止（随机）'];
 
   var state = {
     sceneMode: 0,      // 0 自动，1..8 指定场景
-    motionMode: 1,     // 0 连续轮播，1 桌面静止（离开/锁屏时轮播，回到桌面时动一下再定格）
+    motionMode: 1,     // 0 连续轮播，1 桌面静止（离开/锁屏时轮播，回到桌面时动一下再定格），2 进场随机动 introSec 秒后定格
     wakeSec: 3,        // 回到桌面时“动一下”的时长（秒）
     idleSec: 60,       // 无操作多久后恢复轮播（秒）
+    introSec: 10,      // 进场模式：进入桌面后先动多久再定格（秒）
     scheme: 0,         // 配色索引
     darkMode: false,   // 深色外观
     contrast: 20,      // 方块对比度（%），20 = 桌面壁纸默认
@@ -88,6 +89,7 @@
     motionMode: [0, MOTION_NAMES.length - 1],
     wakeSec: [1.5, 6],
     idleSec: [10, 600],
+    introSec: [3, 60],
     scheme: [0, SCHEMES.length - 1],
     contrast: [10, 70],
     shadow: [0, 80],
@@ -1100,11 +1102,19 @@
   var stillFrozen = true, stillWaking = false, stillRoam = false;
   var wakeRest = 6.4, wipeP = -1, lastActivity = 0;
 
+  // 「进场动一下后静止」状态：
+  //   introActive  正在播放进场动画：时间线从目标场景 rest 往前推 introSec 秒开始，播满即落在 rest 帧
+  //   introTarget  本次随机选中的定格场景
+  //   introLeft    进场动画剩余墙钟秒数
+  var introActive = false, introTarget = -1, introLeft = 0, lastIntroTarget = -1;
+  var introFixedTarget = -1;   // 调试用：URL target= 指定进场目标场景，-1 为随机
+
   function resetTimeline() {
     sceneIdx = state.sceneMode > 0 ? state.sceneMode - 1 : 0;
     gapT = 0;
     stillRoam = false;
     stillWaking = false;
+    introActive = false;
     wipeP = -1;
     if (state.motionMode === 1) {
       stillFrozen = true;
@@ -1131,6 +1141,70 @@
     stillFrozen = false;
     stillRoam = false;
     lastActivity = performance.now();
+    dirtyDraw = true;
+  }
+
+  // 进场模式（motionMode=2）：随机挑一个场景作为定格目标，把时间线从目标 rest 往前推 introSec 秒作为起点，
+  // 连续播 introSec 秒（墙钟）后正好落在该场景的 rest 帧，再定格（镜头同样在最后 1.5 s 拉远到整屏构图）。
+  // 自动场景模式下每次随机换目标并避开上一轮目标，所以每次进系统看到的第一帧都不同。
+  function startIntro(useRandom) {
+    if (state.motionMode !== 2) return;
+    var n = SCENE_ORDER.length, target, i;
+    if (state.sceneMode > 0) {
+      target = state.sceneMode - 1;
+    } else if (introFixedTarget >= 0) {
+      target = introFixedTarget;
+    } else {
+      target = Math.floor(Math.random() * n);
+      if (useRandom !== false && n > 1) {
+        for (var guard = 0; target === lastIntroTarget && guard < 8; guard++) target = Math.floor(Math.random() * n);
+      }
+    }
+    lastIntroTarget = target;
+    introTarget = target;
+    var dur = Math.max(1.5, state.introSec);
+    var span = dur * (state.speed / 100);      // 时间线推进量；速度不影响 10 秒的墙钟时长
+    var p;
+    if (state.sceneMode === 0) {
+      var total = 0, offs = [];
+      for (i = 0; i < n; i++) {
+        offs[i] = total;
+        total += SCENES[SCENE_ORDER[i]].dur + SCENES[SCENE_ORDER[i]].gap;
+      }
+      var F = offs[target] + SCENES[SCENE_ORDER[target]].rest;
+      p = ((F - span) % total + total) % total;
+      for (i = 0; i < n; i++) {
+        var sc0 = SCENES[SCENE_ORDER[i]];
+        var a0 = offs[i], b0 = a0 + sc0.dur, c0 = b0 + sc0.gap;
+        if (p < b0) { sceneIdx = i; sceneT = p - a0; gapT = 0; break; }
+        if (p < c0) { sceneIdx = i; sceneT = sc0.dur; gapT = c0 - p; break; }
+      }
+    } else {
+      var scf = SCENES[SCENE_ORDER[target]];
+      var tot = scf.dur + scf.gap;
+      p = ((scf.rest - span) % tot + tot) % tot;
+      sceneIdx = target;
+      if (p < scf.dur) { sceneT = p; gapT = 0; }
+      else { sceneT = scf.dur; gapT = tot - p; }
+    }
+    introLeft = dur;
+    introActive = true;
+    stillFrozen = false;
+    stillWaking = false;
+    stillRoam = false;
+    wipeP = -1;
+    lastActivity = performance.now();
+    dirtyDraw = true;
+  }
+
+  function finishIntro() {
+    sceneIdx = introTarget;
+    sceneT = SCENES[SCENE_ORDER[sceneIdx]].rest;
+    gapT = 0;
+    introActive = false;
+    stillFrozen = true;
+    stillWaking = false;
+    wipeP = -1;
     dirtyDraw = true;
   }
 
@@ -1356,20 +1430,22 @@
     var E1x = CA, E1y = -SA, E2x = CB * SA, E2y = CB * CA;
     var K0 = Math.min(cw / (150 * (Math.abs(E1x) + Math.abs(E2x))), ch / (150 * (Math.abs(E1y) + Math.abs(E2y)))) * (150 / 148);
 
-    // 「桌面静止」：定格画面把整个 512×342 的经典 Mac 屏幕完整收进视野；
-    // 唤醒动画的最后 1.5s 平滑拉远到同一构图，然后定格。
-    if (state.motionMode === 1 && (stillWaking || stillFrozen)) {
-      var wu = 1;
-      if (stillWaking) {
-        var wv = (sceneT - (wakeRest - 1.5)) / 1.5;
-        wu = wv <= 0 ? 0 : wv >= 1 ? 1 : wv * wv * (3 - 2 * wv);
-      }
-      if (wu > 0) {
-        // 倾斜投影下 512×342 画面的包围盒约 566×419 bit，再留 10% 边距
-        var fRest = Math.min(cw / (K0 * 566 * 1.1), ch / (K0 * 419 * 1.1));
-        var rz = (fRest - 1) / 2;
-        cam = [cam[0] + (256 - cam[0]) * wu, cam[1] + (171 - cam[1]) * wu, cam[2] + (rz - cam[2]) * wu];
-      }
+    // 「桌面静止 / 进场定格」：定格画面把整个 512×342 的经典 Mac 屏幕完整收进视野；
+    // 唤醒动画或进场动画的最后 1.5s 平滑拉远到同一构图，然后定格。
+    var blend = 0;
+    if (stillFrozen) blend = 1;
+    else if (state.motionMode === 1 && stillWaking) {
+      var bv1 = (sceneT - (wakeRest - 1.5)) / 1.5;
+      blend = bv1 <= 0 ? 0 : bv1 >= 1 ? 1 : bv1 * bv1 * (3 - 2 * bv1);
+    } else if (state.motionMode === 2 && introActive && sceneIdx === introTarget && gapT <= 0) {
+      var bv2 = (sceneT - (sc.rest - 1.5)) / 1.5;
+      blend = bv2 <= 0 ? 0 : bv2 >= 1 ? 1 : bv2 * bv2 * (3 - 2 * bv2);
+    }
+    if (blend > 0) {
+      // 倾斜投影下 512×342 画面的包围盒约 566×419 bit，再留 10% 边距
+      var fRest = Math.min(cw / (K0 * 566 * 1.1), ch / (K0 * 419 * 1.1));
+      var rz = (fRest - 1) / 2;
+      cam = [cam[0] + (256 - cam[0]) * blend, cam[1] + (171 - cam[1]) * blend, cam[2] + (rz - cam[2]) * blend];
     }
 
     var K = K0 * (1 + 2 * cam[2]) * (state.zoom / 100);
@@ -1428,6 +1504,19 @@
 
   function stepStill(now, dt) {
     var sp = state.speed / 100;
+    if (state.motionMode === 2) {
+      if (introActive) {
+        animT += dt * sp;
+        advanceScene(dt * sp);
+        introLeft -= dt;
+        if (introLeft <= 0) finishIntro();
+        drawFrame();
+        dirtyDraw = false;
+        return;
+      }
+      if (dirtyDraw) { drawFrame(); dirtyDraw = false; }
+      return;
+    }
     if (stillWaking) {
       animT += dt * sp;
       sceneT += dt * sp;
@@ -1463,14 +1552,15 @@
       return;
     }
     var rawDt = (now - lastTick) / 1000;
-    if (state.motionMode === 1) {
+    if (state.motionMode !== 0) {
+      var busy = stillWaking || introActive;
       // 长时间没有帧（锁屏、休眠、被挂起）→ 当作回到桌面：动一下
-      if (rawDt > 2.5 && !stillWaking) {
+      if (rawDt > 2.5 && !busy) {
         lastActivity = now;
-        startWake(true);
+        if (state.motionMode === 2) startIntro(true); else startWake(true);
       }
       // 静止定格时，属性或尺寸一变就立即重画一帧，不等帧间隔
-      if (!stillWaking && dirtyDraw) {
+      if (!busy && dirtyDraw) {
         lastTick = now;
         drawFrame();
         dirtyDraw = false;
@@ -1500,9 +1590,19 @@
       v = clamp(v, LIMITS[name][0], LIMITS[name][1]);
       if (name === 'sceneMode' || name === 'scheme' || name === 'motionMode') v = Math.round(v);
       state[name] = v;
-      if (name === 'sceneMode') { resetTimeline(); applyTimeOffset(); }
-      if (name === 'motionMode') { lastActivity = performance.now(); resetTimeline(); dirtyDraw = true; }
+      if (name === 'sceneMode') {
+        resetTimeline();
+        if (state.motionMode === 2) startIntro(true);
+        applyTimeOffset();
+      }
+      if (name === 'motionMode') {
+        lastActivity = performance.now();
+        resetTimeline();
+        if (state.motionMode === 2) startIntro(true);
+        dirtyDraw = true;
+      }
       if (name === 'wakeSec' && stillWaking) { /* 下一次唤醒生效 */ }
+      if (name === 'introSec' && introActive) { /* 下一次进场生效 */ }
       dirtyDraw = true;
       syncPanel(name);
     } else if (BOOL_KEYS.indexOf(name) !== -1) {
@@ -1527,6 +1627,9 @@
         if (was && state.motionMode === 1 && !stillWaking) {
           lastActivity = performance.now();
           startWake(true);
+        } else if (was && state.motionMode === 2) {
+          // 暂停（全屏遮挡 / 手动暂停）后恢复 = 重新进入桌面：重新随机一段进场动画
+          startIntro(true);
         }
       }
     } catch (e) { /* ignore */ }
@@ -1536,6 +1639,7 @@
     if (!document.hidden) {
       lastTick = performance.now();
       if (state.motionMode === 1 && !stillWaking) startWake(true);
+      else if (state.motionMode === 2) startIntro(true);
     }
   });
 
@@ -1554,6 +1658,7 @@
     { key: 'motionMode', type: 'select', label: '播放方式', options: MOTION_NAMES },
     { key: 'wakeSec', type: 'range', label: '唤醒动画时长', suffix: 's', step: 0.5 },
     { key: 'idleSec', type: 'range', label: '离开后开始轮播', suffix: 's', step: 5 },
+    { key: 'introSec', type: 'range', label: '进场动画时长', suffix: 's', step: 1 },
     { key: 'scheme', type: 'select', label: '配色', options: SCHEMES.map(function (p) { return p.name; }) },
     { key: 'darkMode', type: 'check', label: '深色外观' },
     { key: 'contrast', type: 'range', label: '方块对比度', suffix: '%' },
@@ -1659,7 +1764,7 @@
 
   function applyTimeOffset() {
     gapT = 0;
-    if (state.motionMode === 1) return;
+    if (state.motionMode !== 0) return;
     sceneT = urlT !== null ? urlT : 0;
   }
 
@@ -1670,6 +1775,11 @@
     else if (urlT !== null) state.motionMode = 0;
     if (params.has('wake')) setProp('wakeSec', params.get('wake'));
     if (params.has('idle')) setProp('idleSec', params.get('idle'));
+    if (params.has('intro')) setProp('introSec', params.get('intro'));
+    if (params.has('target')) { // 调试：指定进场模式的目标场景序号（0..7），跳过随机
+      var tg = parseInt(params.get('target'), 10);
+      if (isFinite(tg)) introFixedTarget = ((tg % SCENE_ORDER.length) + SCENE_ORDER.length) % SCENE_ORDER.length;
+    }
     if (params.has('scene')) {
       var sid = params.get('scene');
       var ix = SCENE_ORDER.indexOf(sid);
@@ -1696,6 +1806,9 @@
     stillFrozen = true;
     stillWaking = false;
     startWake(false);
+  } else if (state.motionMode === 2) {
+    // 进场模式：随机挑场景与起始位置，先动 introSec 秒再定格
+    startIntro(true);
   }
   lastActivity = performance.now();
 
