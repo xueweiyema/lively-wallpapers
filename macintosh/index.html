@@ -73,7 +73,7 @@
 
   var state = {
     sceneMode: 0,      // 0 自动，1..8 指定场景
-    motionMode: 1,     // 0 连续轮播，1 桌面静止（离开/锁屏时轮播，回到桌面时动一下再定格），2 进场随机动 introSec 秒后定格
+    motionMode: 2,     // 0 连续轮播，1 桌面静止（离开/锁屏时轮播，回到桌面时动一下再定格），2 进场随机动 introSec 秒后定格（默认）
     wakeSec: 3,        // 回到桌面时“动一下”的时长（秒）
     idleSec: 60,       // 无操作多久后恢复轮播（秒）
     introSec: 10,      // 进场模式：进入桌面后先动多久再定格（秒）
@@ -1100,13 +1100,14 @@
   //   stillWaking  正在“动一下”：从 rest-wakeSec 播到 rest，配一次瓦片擦除入场
   //   stillRoam    离开/锁屏后连续轮播；一旦有活动就回到 waking→frozen
   var stillFrozen = true, stillWaking = false, stillRoam = false;
-  var wakeRest = 6.4, wipeP = -1, lastActivity = 0;
+  var wakeRest = 6.4, wipeP = -1, lastActivity = 0, lastWakeTarget = -1;
 
   // 「进场动一下后静止」状态：
-  //   introActive  正在播放进场动画：时间线从目标场景 rest 往前推 introSec 秒开始，播满即落在 rest 帧
+  //   introActive  正在播放进场动画：时间线从随机起点出发，播满 introSec 墙钟秒后落在随机目标场景的 rest 帧
   //   introTarget  本次随机选中的定格场景
   //   introLeft    进场动画剩余墙钟秒数
-  var introActive = false, introTarget = -1, introLeft = 0, lastIntroTarget = -1;
+  //   introSpan    本次进场还需推进的时间线秒数（全程匀速映射到 introLeft，保证终点精确）
+  var introActive = false, introTarget = -1, introLeft = 0, introSpan = 0, lastIntroTarget = -1;
   var introFixedTarget = -1;   // 调试用：URL target= 指定进场目标场景，-1 为随机
 
   function resetTimeline() {
@@ -1115,6 +1116,7 @@
     stillRoam = false;
     stillWaking = false;
     introActive = false;
+    introSpan = 0;
     wipeP = -1;
     if (state.motionMode === 1) {
       stillFrozen = true;
@@ -1125,13 +1127,19 @@
     }
   }
 
-  // 进入“动一下”：定格 → 从 rest - wakeSec 开始播到 rest
-  // next=true 时切到下一个场景（自动模式），false 时停在当前/首个场景（开场用）
+  // 进入“动一下”：定格 → 从随机场景的 rest - wakeSec 开始播到 rest
+  // 自动场景模式下每次随机换一个场景并避开上一轮，避免每次回到桌面都播同一段
   function startWake(next) {
     if (state.motionMode !== 1) return;
-    if (state.sceneMode > 0) sceneIdx = state.sceneMode - 1;
-    else if (next) sceneIdx = (sceneIdx + 1) % SCENE_ORDER.length;
-    else if (sceneIdx < 0) sceneIdx = 0;
+    var n = SCENE_ORDER.length;
+    if (state.sceneMode > 0) {
+      sceneIdx = state.sceneMode - 1;
+    } else {
+      var t = Math.floor(Math.random() * n);
+      for (var g = 0; t === lastWakeTarget && g < 8; g++) t = Math.floor(Math.random() * n);
+      lastWakeTarget = t;
+      sceneIdx = t;
+    }
     var sc = SCENES[SCENE_ORDER[sceneIdx]];
     wakeRest = sc.rest;
     sceneT = Math.max(0, wakeRest - Math.max(0.6, state.wakeSec));
@@ -1144,9 +1152,10 @@
     dirtyDraw = true;
   }
 
-  // 进场模式（motionMode=2）：随机挑一个场景作为定格目标，把时间线从目标 rest 往前推 introSec 秒作为起点，
-  // 连续播 introSec 秒（墙钟）后正好落在该场景的 rest 帧，再定格（镜头同样在最后 1.5 s 拉远到整屏构图）。
-  // 自动场景模式下每次随机换目标并避开上一轮目标，所以每次进系统看到的第一帧都不同。
+  // 进场模式（motionMode=2）：
+  // 1) 随机挑一个定格目标场景（避开上一轮）；
+  // 2) 再随机本次进场要走的时间线长度（9–24 秒，按速度缩放），因此起始画面与沿途场景都不同；
+  // 3) 把这段随机跨度匀速映射到 introSec 墙钟秒，播满后精确落在目标场景的 rest 帧并定格。
   function startIntro(useRandom) {
     if (state.motionMode !== 2) return;
     var n = SCENE_ORDER.length, target, i;
@@ -1163,7 +1172,7 @@
     lastIntroTarget = target;
     introTarget = target;
     var dur = Math.max(1.5, state.introSec);
-    var span = dur * (state.speed / 100);      // 时间线推进量；速度不影响 10 秒的墙钟时长
+    var sp = state.speed / 100;
     var p;
     if (state.sceneMode === 0) {
       var total = 0, offs = [];
@@ -1172,7 +1181,9 @@
         total += SCENES[SCENE_ORDER[i]].dur + SCENES[SCENE_ORDER[i]].gap;
       }
       var F = offs[target] + SCENES[SCENE_ORDER[target]].rest;
+      var span = (9 + Math.random() * 15) * sp;   // 每次随机 9–24 秒时间线
       p = ((F - span) % total + total) % total;
+      introSpan = span;
       for (i = 0; i < n; i++) {
         var sc0 = SCENES[SCENE_ORDER[i]];
         var a0 = offs[i], b0 = a0 + sc0.dur, c0 = b0 + sc0.gap;
@@ -1182,7 +1193,9 @@
     } else {
       var scf = SCENES[SCENE_ORDER[target]];
       var tot = scf.dur + scf.gap;
-      p = ((scf.rest - span) % tot + tot) % tot;
+      var spanF = Math.min(scf.rest, 4 + Math.random() * 8) * sp;
+      p = ((scf.rest - spanF) % tot + tot) % tot;
+      introSpan = spanF;
       sceneIdx = target;
       if (p < scf.dur) { sceneT = p; gapT = 0; }
       else { sceneT = scf.dur; gapT = tot - p; }
@@ -1202,6 +1215,7 @@
     sceneT = SCENES[SCENE_ORDER[sceneIdx]].rest;
     gapT = 0;
     introActive = false;
+    introSpan = 0;
     stillFrozen = true;
     stillWaking = false;
     wipeP = -1;
@@ -1506,9 +1520,13 @@
     var sp = state.speed / 100;
     if (state.motionMode === 2) {
       if (introActive) {
-        animT += dt * sp;
-        advanceScene(dt * sp);
+        // 把本次随机时间线跨度匀速映射到 introSec 墙钟秒，播满即落在目标场景的 rest 帧
+        var frac = dt / Math.max(0.001, introLeft);
+        var step = introSpan * frac;
+        introSpan -= step;
         introLeft -= dt;
+        animT += step;
+        advanceScene(step);
         if (introLeft <= 0) finishIntro();
         drawFrame();
         dirtyDraw = false;
@@ -1801,13 +1819,12 @@
   buildPanel();
 
   if (state.motionMode === 1) {
-    // 开场先播一段“醒来”动画（开机画面后半段），然后定格在 Welcome 画面
-    sceneIdx = 0;
+    // 桌面静止：从随机场景的“醒来”片段开始，先动一下再定格
     stillFrozen = true;
     stillWaking = false;
     startWake(false);
   } else if (state.motionMode === 2) {
-    // 进场模式：随机挑场景与起始位置，先动 introSec 秒再定格
+    // 进场模式（默认）：随机挑起始画面、经过场景与定格目标，先动 introSec 秒再定格
     startIntro(true);
   }
   lastActivity = performance.now();
